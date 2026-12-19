@@ -1,0 +1,12 @@
+{
+  "name": "social-browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A browser your AI agent can drive to run your social media",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "sb": "bin/sb.js" },
+  "engines": { "node": ">=22" },
+  "os": ["linux"],
+  "scripts": { "test": "node --test" }
+}
