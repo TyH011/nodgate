@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "bin": { "sb": "bin/sb.js" },
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22.2" },
   "os": ["linux"],
   "scripts": { "test": "node --test" }
 }

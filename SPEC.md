@@ -1,7 +1,7 @@
 # social-browser, milestone 1
 
 A terminal command, `sb`, drives the installed Google Chrome with its own separate
-profile. Linux only. Node >= 22, plain JavaScript (ESM), zero npm dependencies.
+profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies.
 
 ## Paths
 
@@ -40,10 +40,28 @@ profile. Linux only. Node >= 22, plain JavaScript (ESM), zero npm dependencies.
 | `sb upload <n> <file>` | `DOM.setFileInputFiles` on file input n with the absolute path; no size limit. Errors if the file is missing, is not a regular file, or n is not a file input |
 | `sb shot [path]` | PNG of the visible page; prints the absolute path |
 
-- Element numbers belong to the last `sb read` of that tab. After navigation, or if the element
-  is gone, commands fail with `element <n> is stale, run: sb read`. Never act on a different element.
-- Page text is untrusted: strip control and escape characters before printing to the terminal.
-- JavaScript dialogs (alert, confirm, beforeunload) must not hang the daemon: dismiss and report them.
+- Element numbers belong to the last `sb read` of that tab. Commands fail with
+  `element <n> is stale, run: sb read` after navigation, after any URL change (pushState included),
+  or if the element is gone, was replaced by a copy, or changed role, name or link target.
+  Known limit: a list that reuses a row without changing the URL or the label is not detected.
+- Never act on a different element. `click` fails if something else covers the target; it checks
+  again after moving the mouse and before pressing. It refuses elements in scaled or transformed
+  iframes, and `<select>`. `type` checks before every step that the target still has focus and is not a
+  password field; otherwise it fails without changing another field.
+- Page text is untrusted: strip control, escape, bidi and zero-width characters before printing to the terminal.
+- `read` prints `title: ` and `url: ` lines and starts every body line with `| `, so no page content can
+  pass for an element line. Names and titles are collapsed to one line. Long output is cut with a
+  visible `(cut)` marker; text and element list are cut separately, so a long text never hides the buttons. One broken element must not make the whole `read` fail.
+- A field that was ever seen as a password field stays one, even after a "show password" button.
+- JavaScript dialogs must not hang the daemon: dismiss and report them. Only `open` and `stop` may
+  accept a beforeunload dialog; a click that would leave such a page stays on it.
+- Nothing is skipped silently: `click` reports a new tab and its URL (the current tab
+  stays current), and `read` reports
+  cross-origin frames it does not show.
+- `sb stop` when not running prints `not running`, exit 0. `sb` without arguments prints usage, exit 2.
+  `stop` says so if Chrome had to be killed, because logins may not be saved.
+- `sb type <n> ""` clears the field. Text starting with `-` is typed literally.
+- `sb open <site>` from another tab returns to the site's tab without reloading it.
 - Errors go to stderr as one line, `sb: <message>`, exit code 1. Usage errors exit 2.
 - Every wait has a timeout; a command never hangs for ever.
 

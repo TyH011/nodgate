@@ -1,0 +1,235 @@
+// No .js extension on purpose: `node --test` runs every .js file under test/ as a test.
+// Shared helpers for the black-box tests. Nothing here imports the implementation.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const SB = fileURLToPath(new URL('../bin/sb.js', import.meta.url));
+
+export async function waitFor(what, fn, ms = 10_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) assert.fail(`timed out waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+function realChrome() {
+  if (process.env.SB_CHROME) return process.env.SB_CHROME;
+  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+    for (const dir of (process.env.PATH ?? '').split(':')) {
+      const file = path.join(dir, name);
+      if (fs.existsSync(file)) return file;
+    }
+  }
+  throw new Error('these tests need Chrome or Chromium');
+}
+
+export function script(file, body) {
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
+// A fresh temp root holding SB_HOME (not created yet), a fake HOME and a working directory.
+// `sites` maps real host names to a local port; every other host name fails to resolve,
+// so Chrome cannot reach a real site from here.
+export function sandbox(sites = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-test-'));
+  const home = path.join(root, 'home');
+  const work = path.join(root, 'work');
+  const fakeHome = path.join(root, 'user');
+  fs.mkdirSync(work);
+  fs.mkdirSync(fakeHome);
+  const rules = [
+    ...Object.entries(sites).map(([host, port]) => `MAP ${host} 127.0.0.1:${port}`),
+    'MAP * ~NOTFOUND', 'EXCLUDE 127.0.0.1', 'EXCLUDE localhost',
+  ].join(', ');
+  const chrome = script(path.join(root, 'chrome'),
+    `exec '${realChrome()}' '--host-resolver-rules=${rules}' --ignore-certificate-errors "$@"`);
+
+  const env = { ...process.env, HOME: fakeHome, SB_HOME: home, SB_HEADLESS: '1', SB_CHROME: chrome };
+  delete env.XDG_DATA_HOME;
+  delete env.NODE_TEST_CONTEXT;
+
+  // Resolves with { code, out, err }. Waits for the output pipes to close, so a daemon
+  // that keeps the caller's stdout open shows up as a timeout.
+  function sb(args, { timeout = 45_000, cwd = work, env: extra = {}, bin = SB } = {}) {
+    const childEnv = { ...env, ...extra };
+    for (const k of Object.keys(childEnv)) if (childEnv[k] === undefined) delete childEnv[k];
+    const child = spawn(process.execPath, [bin, ...args], { cwd, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        child.stdout.destroy();
+        child.stderr.destroy();
+        reject(new Error(`sb ${args[0]} did not finish in ${timeout} ms\nstdout: ${out}\nstderr: ${err}`));
+      }, timeout);
+      child.on('error', reject);
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        // Holds for every command: no control, bidi or zero-width character is ever printed.
+        const bad = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/.exec(out + err);
+        if (bad) reject(new Error(`sb ${args[0]} printed control character 0x${bad[0].charCodeAt(0).toString(16)}`));
+        else resolve({ code, out, err });
+      });
+    });
+  }
+
+  async function ok(args, opts) {
+    const r = await sb(args, opts);
+    assert.equal(r.code, 0, `sb ${args.join(' ').slice(0, 200)} failed: ${r.err || r.out}`);
+    return r;
+  }
+
+  const kill = () => {
+    for (const p of procs(root)) {
+      try { process.kill(p.pid, 'SIGKILL'); } catch {}
+    }
+  };
+  process.on('exit', kill);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(1));
+
+  async function cleanup() {
+    try {
+      if (fs.existsSync(path.join(home, 'sb.sock'))) await sb(['stop'], { timeout: 15_000 });
+    } catch {} finally {
+      kill();
+      await waitFor('temp processes to be gone', () => { kill(); return procs(root).length === 0; });
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }
+
+  return { root, home, work, fakeHome, chrome, env, sb, ok, cleanup, profile: path.join(home, 'profile') };
+}
+
+// Exit 1 and exactly one `sb: ...` line on stderr.
+export function assertError(r, re = /./) {
+  assert.equal(r.code, 1, `expected exit 1, got ${r.code}: ${r.out}${r.err}`);
+  assert.match(r.err, /^sb: [^\n]+\n?$/);
+  assert.match(r.err, re);
+}
+
+// For refusals that have their own reason: a "stale" answer would send the user in circles.
+export function assertRefused(r, re) {
+  assertError(r, re);
+  assert.doesNotMatch(r.err, /is stale/);
+}
+
+export const assertStale = (r, n) => {
+  assertError(r);
+  assert.equal(r.err.trim(), `sb: element ${n} is stale, run: sb read`);
+};
+
+// Parses the `[n] role "name" rest` lines of `sb read`.
+export function elements(out) {
+  return out.split('\n').flatMap((line) => {
+    const m = /^\[(\d+)\]\s+(.*?)\s*"(.*?)"(.*)$/.exec(line);
+    return m ? [{ n: m[1], role: m[2], name: m[3], rest: m[4], line }] : [];
+  });
+}
+
+export function pick(out, name) {
+  const found = elements(out).filter((e) => e.name.trim() === name);
+  assert.equal(found.length, 1, `expected one element named "${name}" in:\n${out}`);
+  return found[0];
+}
+
+// ---- /proc: only processes that carry this sandbox's temp path, and their descendants ----
+
+const slurp = (f) => { try { return fs.readFileSync(f, 'latin1'); } catch { return ''; } };
+
+export function procs(root) {
+  const all = [];
+  for (const d of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(d) || Number(d) === process.pid) continue;
+    const stat = slurp(`/proc/${d}/stat`);
+    if (!stat) continue;
+    const [state, ppid] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    if (state === 'Z' || state === 'X') continue;
+    const cmd = slurp(`/proc/${d}/cmdline`);
+    all.push({ pid: Number(d), ppid: Number(ppid), cmd, mine: cmd.includes(root) || slurp(`/proc/${d}/environ`).includes(root) });
+  }
+  const mine = new Set(all.filter((p) => p.mine).map((p) => p.pid));
+  for (let size = -1; size !== mine.size;) {
+    size = mine.size;
+    for (const p of all) if (mine.has(p.ppid)) mine.add(p.pid);
+  }
+  return all.filter((p) => mine.has(p.pid));
+}
+
+// Chrome's main process: has our profile and is not a --type= helper.
+export const browsers = (box) => procs(box.root).filter((p) =>
+  p.cmd.includes(`--user-data-dir=${box.profile}`) && !p.cmd.includes('--type='));
+
+export function tcpListeners(pid) {
+  const listening = new Set();
+  for (const f of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    for (const line of slurp(f).split('\n').slice(1)) {
+      const c = line.trim().split(/\s+/);
+      if (c[3] === '0A') listening.add(`socket:[${c[9]}]`);
+    }
+  }
+  return fs.readdirSync(`/proc/${pid}/fd`).filter((fd) => {
+    try { return listening.has(fs.readlinkSync(`/proc/${pid}/fd/${fd}`)); } catch { return false; }
+  }).length;
+}
+
+// ---- fixture server ----
+
+const LOG = `<script>
+  function log(o) { fetch('/log', { method: 'POST', body: JSON.stringify(o), keepalive: true }); }
+</script>`;
+
+// Serves `pages` (path -> html, or a (req, res) function). Pages call log({...}) to report
+// what really happened; uploads are hashed.
+export function handler(pages, log, hits, uploads) {
+  return (req, res) => {
+    const { pathname } = new URL(req.url, 'http://fixture');
+    hits.push({ path: pathname, host: req.headers.host, cookie: req.headers.cookie ?? '' });
+    if (pathname === '/log') {
+      let body = '';
+      req.setEncoding('utf8').on('data', (d) => { body += d; }).on('end', () => { log.push(JSON.parse(body)); res.end(); });
+    } else if (pathname === '/upload' && req.method === 'POST') {
+      const hash = createHash('sha256');
+      let size = 0;
+      req.on('data', (d) => { hash.update(d); size += d.length; }).on('end', () => {
+        uploads.push({ size, sha256: hash.digest('hex'), name: decodeURIComponent(req.headers['x-name']) });
+        res.end();
+      });
+    } else if (typeof pages[pathname] === 'function') {
+      pages[pathname](req, res);
+    } else if (pages[pathname] !== undefined) {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.end(`<!doctype html>${LOG}${pages[pathname]}`);
+    } else {
+      res.statusCode = 404;
+      res.end();
+    }
+  };
+}
+
+export async function serve(pages) {
+  const log = [];
+  const hits = [];
+  const uploads = [];
+  const server = http.createServer(handler(pages, log, hits, uploads));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    log, hits, uploads,
+    logged: (what, fn) => waitFor(what, () => log.find(fn)),
+    close() { server.closeAllConnections(); server.close(); },
+  };
+}
