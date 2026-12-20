@@ -105,3 +105,35 @@ test('Mac orphan check through ps: a Chrome with our pipe flag is ended, any oth
     }
   }
 });
+
+test('own files are found under every spelling of the path', async () => {
+  const { ownFile } = await import('../src/common.js');
+  const fsm = await import('node:fs');
+  const os = await import('node:os');
+  const p = await import('node:path');
+  const home = fsm.mkdtempSync(p.join(os.tmpdir(), 'nodgate-own-'));
+  try {
+    for (const d of ['profile', 'shots']) fsm.mkdirSync(p.join(home, d));
+    for (const f of ['log.jsonl', 'profile/Cookies', 'shots/a.png']) fsm.writeFileSync(p.join(home, f), 'x');
+    const outside = p.join(os.tmpdir(), `nodgate-not-own-${process.pid}.txt`);
+    fsm.writeFileSync(outside, 'x');
+    assert.equal(ownFile(p.join(home, 'log.jsonl'), home), true);
+    assert.equal(ownFile(p.join(home, 'profile', 'Cookies'), home), true);
+    assert.equal(ownFile(p.join(home, 'shots', 'a.png'), home), false);
+    assert.equal(ownFile(outside, home), false);
+    fsm.rmSync(outside);
+    if (process.platform !== 'linux') assert.equal(ownFile(p.join(home, 'LOG.JSONL'), home), true);
+    if (process.platform === 'win32') {
+      assert.equal(ownFile(`\\\\?\\${p.join(home, 'log.jsonl')}`, home), true);
+      assert.equal(ownFile(`${p.join(home, 'profile')}.\\Cookies`, home), true);
+    }
+  } finally { fsm.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('a proof with characters of several bytes is refused, not a crash', () => {
+  const key = Buffer.alloc(32, 1);
+  const right = proof(key, 'client', 'n');
+  assert.equal(sameProof(right, right), true);
+  assert.equal(sameProof('é'.repeat(right.length), right), false);
+  assert.equal(sameProof(undefined, right), false);
+});

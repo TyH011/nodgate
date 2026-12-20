@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { homedir } from 'node:os';
-import { delimiter, join, posix, resolve, win32 } from 'node:path';
+import { delimiter, join, posix, resolve, win32, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -37,6 +37,10 @@ export function dataDir(platform, env, home) {
 
 export function paths() {
   const dir = resolve(dataDir(process.platform, process.env, homedir()));
+  // Windows has no chmod: a folder outside the user's own is often writable by other users
+  if (process.platform === 'win32' && !`${dir.toLowerCase()}\\`.startsWith(`${homedir().toLowerCase()}\\`)) {
+    throw new Error(`on Windows the data folder must be inside your user folder (${homedir()}): ${dir}`);
+  }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700); // on Windows this only clears the read-only bit; %LOCALAPPDATA% is private to the user
   const home = realpathSync(dir);
@@ -52,7 +56,22 @@ export function paths() {
 export const pipeName = (key) => `\\\\.\\pipe\\nodgate-${createHash('sha256').update(key).digest('hex').slice(0, 32)}`;
 /** Windows: shows the other end of the pipe that this end holds the key. */
 export const proof = (key, who, nonce) => createHmac('sha256', key).update(`${who}:${nonce}`).digest('hex');
-export const sameProof = (a, b) => typeof a === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+export const sameProof = (a, b) => {
+  if (typeof a !== 'string') return false;
+  const [x, y] = [Buffer.from(a), Buffer.from(b)]; // compare bytes: one character can be several
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+/** True if file is one of nodgate's own files (not shots or watched), under any spelling the system accepts. */
+export function ownFile(file, home, platform = process.platform) {
+  // .native gives the name as stored: long names, true case, no \\?\ prefix, no trailing dots
+  const realOf = platform === 'linux' ? realpathSync : realpathSync.native;
+  const fold = (f) => (platform === 'linux' ? f : f.toLowerCase());
+  const real = fold(realOf(file));
+  if (platform === 'win32' && !/^[a-z]:\\/.test(real)) return true; // not a plain local path: refuse rather than guess
+  const base = fold(realOf(home)) + sep;
+  return real.startsWith(base) && !['shots', 'watched'].some((d) => real.startsWith(base + d + sep));
+}
 
 /** The files that may be Chrome, in order. */
 export function chromeCandidates(platform, env, home) {
@@ -80,7 +99,7 @@ export function chromeArgs(profile, ...rest) {
   // --class: the Linux desktop shows the window as Nodgate, not as another Google Chrome
   return [`--user-data-dir=${profile}`, ...(process.platform === 'linux' ? ['--class=nodgate'] : []), '--no-first-run', '--no-default-browser-check',
     ...(process.env.NODGATE_HEADLESS === '1' ? ['--headless=new'] : []),
-    ...JSON.parse(process.env.NODGATE_TEST_FLAGS || '[]'), ...rest]; // for tests on Windows, which cannot wrap Chrome in a script
+    ...(process.env.NODGATE_HEADLESS === '1' ? JSON.parse(process.env.NODGATE_TEST_FLAGS || '[]') : []), ...rest]; // for tests on Windows, which cannot wrap Chrome in a script
 }
 
 /** Throws if Chrome could not make its profile folder: it runs anyway, but forgets every login. */
@@ -136,7 +155,7 @@ function chromeUsing(profile, platform) {
   try {
     const pid = Number(readlinkSync(join(profile, 'SingletonLock')).match(/-(\d+)$/)[1]);
     const cmd = platform === 'linux' ? readFileSync(`/proc/${pid}/cmdline`, 'utf8')
-      : execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      : execFileSync('/bin/ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     return cmd.includes(profile) ? { pid, orphan: cmd.includes('--remote-debugging-pipe') } : null;
   } catch { return null; }
 }

@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { approvalPage } from './approval.js';
 import { Cdp } from './cdp.js';
-import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, findChrome, paths, pipeName, proof, sameProof, until } from './common.js';
+import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, findChrome, paths, ownFile, pipeName, proof, sameProof, until } from './common.js';
 import { install } from './page.js';
 
 const LOAD_MS = 30000;
@@ -432,9 +432,8 @@ const commands = {
     if (!stat.isFile()) throw new Error(`not a regular file: ${file}`);
     accessSync(file, constants.R_OK);
     // Mac and Windows file names usually ignore case, so another spelling must not get past this
-    const fold = (f) => (process.platform === 'linux' ? f : f.toLowerCase());
-    const real = fold(realpathSync(file));
-    if (real.startsWith(fold(p.home + sep)) && ![p.shots, p.watched].some((dir) => real.startsWith(fold(dir + sep)))) {
+    const real = realpathSync(file);
+    if (ownFile(file, p.home)) {
       throw new Error('nodgate does not give away its own files, they hold your logins');
     }
     await onElement(tab, 'fileInput', [n], false); // fails before anyone is asked

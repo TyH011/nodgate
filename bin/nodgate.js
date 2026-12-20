@@ -113,9 +113,10 @@ async function start() {
 const TOOL_MS = 300000;
 
 /** Runs a program and returns its output; its error text goes into the error. */
-function tool(name, args) {
+function tool(name, args, cwd) {
   return new Promise((ok, no) => {
-    const child = spawn(name, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: TOOL_MS, killSignal: 'SIGINT' });
+    // cwd: on Windows a program is looked up in the current folder before PATH; dir holds only our own files
+    const child = spawn(name, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: TOOL_MS, killSignal: 'SIGINT' });
     let out = '';
     let err = '';
     child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
@@ -133,10 +134,10 @@ async function watch(url) {
   const video = join(dir, 'video.mp4');
   // --ignore-config: the user's own settings could read cookies from their normal browser
   await tool('yt-dlp', ['--ignore-config', '--no-playlist', '--socket-timeout', '15', '--max-filesize', '2G', '-f', 'bv*[height<=1920]+ba/b',
-    '--merge-output-format', 'mp4', '--remux-video', 'mp4', '-o', join(dir, 'video.%(ext)s'), '--', url]);
-  const seconds = Number(await tool('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video]));
+    '--merge-output-format', 'mp4', '--remux-video', 'mp4', '-o', join(dir, 'video.%(ext)s'), '--', url], dir);
+  const seconds = Number(await tool('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video], dir));
   const every = Math.max(1, Math.ceil(seconds / 300)); // at most 300 frames
-  await tool('ffmpeg', ['-v', 'error', '-i', video, '-vf', `fps=1/${every},scale=320:-2,tile=5x2`, '-frames:v', '30', join(dir, 'frames-%02d.jpg')]);
+  await tool('ffmpeg', ['-v', 'error', '-i', video, '-vf', `fps=1/${every},scale=320:-2,tile=5x2`, '-frames:v', '30', join(dir, 'frames-%02d.jpg')], dir);
   return `video: ${video}\nlength: ${Math.round(seconds)} s\nframes: ${join(dir, 'frames-*.jpg')} (one every ${every} s, left to right, top to bottom)`;
 }
 
