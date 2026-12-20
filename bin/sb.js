@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { openSync } from 'node:fs';
+import { mkdirSync, openSync } from 'node:fs';
 import net from 'node:net';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SITES, chromeArgs, claimProfile, findChrome, paths } from '../src/common.js';
 
@@ -14,11 +14,12 @@ const USAGE = `usage:
   sb click <n>
   sb type <n> <text>
   sb upload <n> <file>
-  sb shot [path]`;
+  sb shot [path]
+  sb watch <url>         download a video and make sheets of its frames`;
 
 // command -> [fewest, most] arguments
 const ARGS = { login: [0, 0], start: [0, 0], stop: [0, 0], status: [0, 0], open: [1, 1], read: [0, 0],
-  click: [1, 1], type: [2, 2], upload: [2, 2], shot: [0, 1] };
+  click: [1, 1], type: [2, 2], upload: [2, 2], shot: [0, 1], watch: [1, 1] };
 
 // Page text is untrusted: drop control, text-direction and invisible characters before the terminal sees them.
 const clean = (s) => s.replace(/\t/g, ' ')
@@ -79,6 +80,33 @@ async function start() {
   return 'started';
 }
 
+/** Runs a program and returns its output; its error text goes into the error. */
+function tool(name, args) {
+  return new Promise((ok, no) => {
+    const child = spawn(name, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(-2000); });
+    child.on('error', (e) => no(e.code === 'ENOENT' ? new Error(`${name} not found, install it first`) : e));
+    child.on('close', (code) => (code ? no(new Error(`${name} failed: ${err.trim().split('\n').slice(-3).join(' ')}`)) : ok(out)));
+  });
+}
+
+async function watch(url) {
+  if (!/^https?:$/.test(URL.parse(url)?.protocol)) throw new Error(`not an http(s) URL: ${url}`);
+  const dir = join(paths().watched, new Date().toISOString().replaceAll(':', '-'));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const video = join(dir, 'video.mp4');
+  // --ignore-config: the user's own settings could read cookies from their normal browser
+  await tool('yt-dlp', ['--ignore-config', '--no-playlist', '--socket-timeout', '30', '-f', 'bv*[height<=1920]+ba/b',
+    '--merge-output-format', 'mp4', '--remux-video', 'mp4', '-o', join(dir, 'video.%(ext)s'), '--', url]);
+  const seconds = Number(await tool('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video]));
+  const every = Math.max(1, Math.ceil(seconds / 300)); // at most 300 frames
+  await tool('ffmpeg', ['-v', 'error', '-i', video, '-vf', `fps=1/${every},scale=320:-2,tile=5x2`, join(dir, 'frames-%02d.jpg')]);
+  return `video: ${video}\nlength: ${Math.round(seconds)} s\nframes: ${join(dir, 'frames-*.jpg')} (one every ${every} s, left to right, top to bottom)`;
+}
+
 async function main([cmd, ...args]) {
   if (/^(help|--help|-h)$/.test(cmd)) return console.log(USAGE);
   if (!cmd) {
@@ -97,7 +125,9 @@ async function main([cmd, ...args]) {
   try {
     const out = cmd === 'login' ? await login()
       : cmd === 'start' ? await start()
-        : await request(cmd, args, cmd === 'status' ? 5000 : 180000);
+        : cmd === 'watch' ? await watch(args[0])
+          // a click may wait 5 minutes for approval
+          : await request(cmd, args, cmd === 'status' ? 5000 : cmd === 'click' ? 480000 : 180000);
     console.log(clean(out));
   } catch (e) {
     if (!(e instanceof NotRunning) || !/^(status|stop)$/.test(cmd)) return fail(e.message);

@@ -19,7 +19,8 @@ export function paths() {
   const home = realpathSync(dir);
   const sock = join(home, 'sb.sock');
   if (Buffer.byteLength(sock) > 107) throw new Error(`data dir path is too long for a Unix socket: ${home}`);
-  return { home, sock, profile: join(home, 'profile'), log: join(home, 'daemon.log'), shots: join(home, 'shots') };
+  return { home, sock, profile: join(home, 'profile'), log: join(home, 'daemon.log'), shots: join(home, 'shots'),
+    allowed: join(home, 'allowed.json'), watched: join(home, 'watched') };
 }
 
 export function findChrome() {

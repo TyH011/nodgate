@@ -41,7 +41,7 @@ export function script(file, body) {
 // A fresh temp root holding SB_HOME (not created yet), a fake HOME and a working directory.
 // `sites` maps real host names to a local port; every other host name fails to resolve,
 // so Chrome cannot reach a real site from here.
-export function sandbox(sites = {}) {
+export function sandbox(sites = {}, flags = '') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-test-'));
   const home = path.join(root, 'home');
   const work = path.join(root, 'work');
@@ -53,7 +53,7 @@ export function sandbox(sites = {}) {
     'MAP * ~NOTFOUND', 'EXCLUDE 127.0.0.1', 'EXCLUDE localhost',
   ].join(', ');
   const chrome = script(path.join(root, 'chrome'),
-    `exec '${realChrome()}' '--host-resolver-rules=${rules}' --ignore-certificate-errors "$@"`);
+    `exec '${realChrome()}' '--host-resolver-rules=${rules}' --ignore-certificate-errors ${flags} "$@"`);
 
   const env = { ...process.env, HOME: fakeHome, SB_HOME: home, SB_HEADLESS: '1', SB_CHROME: chrome };
   delete env.XDG_DATA_HOME;

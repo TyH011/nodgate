@@ -1,19 +1,23 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { accessSync, chmodSync, constants, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { approvalPage } from './approval.js';
 import { Cdp } from './cdp.js';
 import { SITES, chromeArgs, claimProfile, findChrome, paths, until } from './common.js';
 import { install } from './page.js';
 
 const LOAD_MS = 30000;
+const APPROVAL_MS = 300000;
 const p = paths();
 const tabs = new Map(); // targetId -> { id, session, frame, loading, ctx, url, known }
 const siteTabs = {}; // site -> targetId
 const dialogs = []; // answered since the last report
 let current; // targetId
+let caller; // socket of the command that is running
 let leaving; // session that may leave a page despite a beforeunload dialog
 let chrome, chromeExit, cdp, stopping;
 
@@ -51,8 +55,8 @@ function currentTab() {
   return tab;
 }
 
-async function newTab() {
-  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+async function newTab(options) {
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', ...options });
   if (!await until(() => tabs.has(targetId), 5000)) throw new Error('Chrome did not open a tab');
   const tab = tabs.get(targetId);
   tab.known = true;
@@ -120,6 +124,40 @@ async function press(tab, key) {
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key, commands: [] }, tab.session);
 }
 
+/** Asks the person about a click, in a window that no sb command can reach. Throws unless they allow it. */
+async function approve(tab, n) {
+  const label = await onElement(tab, 'approval', [n]);
+  const host = URL.parse(tab.url)?.hostname;
+  if (!label || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host)) return;
+  const key = `${host} ${label}`;
+  const allowed = existsSync(p.allowed) ? JSON.parse(readFileSync(p.allowed, 'utf8')) : [];
+  if (allowed.includes(key)) return;
+
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 80 }, tab.session);
+  const ask = await newTab({ newWindow: true, width: 900, height: 900 });
+  const end = Date.now() + APPROVAL_MS;
+  let answer;
+  try {
+    await cdp.send('Page.setDocumentContent',
+      { frameId: ask.frame, html: approvalPage(host, label, !label.endsWith(' ""'), data) }, ask.session);
+    await front(ask);
+    while (!answer && !caller.destroyed && Date.now() < end) {
+      await sleep(200);
+      answer = (await cdp.send('Runtime.evaluate', { expression: 'window.answer' }, ask.session)).result.value;
+    }
+  } catch (e) {
+    if (tabs.has(ask.id)) throw e;
+    answer = 'no'; // they closed the window
+  } finally {
+    cdp.send('Target.closeTarget', { targetId: ask.id }).catch(() => {});
+  }
+  if (caller.destroyed) throw new Error('the caller gave up');
+  if (!answer) throw new Error(`element ${n} was not clicked, nobody answered the approval window in ${APPROVAL_MS / 60000} minutes`);
+  if (answer === 'no') throw new Error(`element ${n} was not clicked, the user did not allow it; do not try again unless they ask`);
+  if (answer === 'always') writeFileSync(p.allowed, JSON.stringify([...allowed, key], null, 2));
+  await front(tab);
+}
+
 const commands = {
   async open(target) {
     const site = Object.hasOwn(SITES, target);
@@ -155,6 +193,8 @@ const commands = {
   async click(n) {
     const tab = currentTab();
     await front(tab);
+    await onElement(tab, 'point', [n]); // scrolls it into the screenshot, and fails before anyone is asked
+    await approve(tab, n);
     const { x, y, label } = await onElement(tab, 'point', [n]);
     const mouse = (type, rest) => cdp.send('Input.dispatchMouseEvent', { type, x, y, ...rest }, tab.session);
     await mouse('mouseMoved');
@@ -272,6 +312,7 @@ function serve(socket) {
     if (!Object.hasOwn(commands, cmd)) return reply({ error: `unknown command: ${cmd}` });
     queue = queue.then(async () => {
       // the caller gave up while waiting: do not act behind its back
+      caller = socket;
       if (!socket.destroyed) reply(await run(cmd, args));
     });
   });

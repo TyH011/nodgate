@@ -1,4 +1,4 @@
-# social-browser, milestone 1
+# social-browser
 
 A terminal command, `sb`, drives the installed Google Chrome with its own separate
 profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies.
@@ -39,6 +39,7 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 | `sb type <n> <text>` | focuses, replaces the existing content, types. Works for input, textarea and contenteditable. Refuses password fields |
 | `sb upload <n> <file>` | `DOM.setFileInputFiles` on file input n with the absolute path; no size limit. Errors if the file is missing, is not a regular file, or n is not a file input |
 | `sb shot [path]` | PNG of the visible page; prints the absolute path |
+| `sb watch <url>` | runs yt-dlp (never with the user's config or cookies) and ffmpeg, without the daemon. Saves `video.mp4` and sheets of 10 frames in `<data dir>/watched/`; one frame a second, at most 300 |
 
 - Element numbers belong to the last `sb read` of that tab. Commands fail with
   `element <n> is stale, run: sb read` after navigation, after any URL change (pushState included),
@@ -65,6 +66,14 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 - Errors go to stderr as one line, `sb: <message>`, exit code 1. Usage errors exit 2.
 - Every wait has a timeout; a command never hangs for ever.
 
-## Not in this milestone
+## Approval
 
-Side panel, approval gate, stats, watch, scheduler, Mac and Windows.
+- `click` asks the person first, in a window that no `sb` command can reach. It fails closed: everything
+  needs approval except text fields, `<a>` links to another http(s) page, and loopback hosts.
+- Answers: no, once, always. Closing the window, 5 minutes of silence, or a caller that is gone mean no.
+- "Always" is kept in `<data dir>/allowed.json` by host, role and name. Unnamed elements cannot get it.
+- After approval every check on the element runs again, so a button that changed meanwhile is stale.
+
+## Not included
+
+Side panel, stats, scheduler, Mac and Windows.

@@ -336,6 +336,16 @@ export function install() {
     throw new Error(`element ${n} cannot be clicked, ${blocker ? `it is covered by ${labelOf(blocker)}` : 'it is outside the window'}`);
   }
 
+  /** The label a person must approve before a click; null for text fields and plain links to another page. */
+  function approval(n) {
+    const el = get(n);
+    const page = (url) => url.split('#')[0];
+    const link = el.tagName === 'A' && roleOf(el) === 'link' && /^https?:$/.test(el.protocol)
+      && page(el.href) !== page(el.ownerDocument.URL);
+    const field = el.tagName === 'TEXTAREA' || isEditor(el) || (el.tagName === 'INPUT' && TEXT_INPUTS.has(el.type));
+    return link || field ? null : labelOf(el);
+  }
+
   /** After the mouse has moved to x,y: checks that el is still there, and guards the press. */
   function aim(n, x, y) {
     const el = get(n);
@@ -392,5 +402,5 @@ export function install() {
     return info();
   }
 
-  globalThis.sb = { read, info, opened, point, aim, focus, typing, fileInput, valueAt, release: () => release() };
+  globalThis.sb = { read, info, opened, point, approval, aim, focus, typing, fileInput, valueAt, release: () => release() };
 }

@@ -7,7 +7,8 @@ cannot reach.
 
 ## Requirements
 
-Linux, Node 22.2 or newer, and Google Chrome (or Chromium). No npm dependencies.
+Linux, Node 22.2 or newer, and Google Chrome (or Chromium). No npm dependencies. `sb watch` also needs
+a current `yt-dlp`, and `ffmpeg`.
 
 ## Install
 
@@ -25,10 +26,11 @@ sb start
 | `sb start`, `sb stop`, `sb status` | start or stop the background browser; `status` exits 0 if running, 1 if not |
 | `sb open <site or url>` | `youtube`, `tiktok`, `instagram` or an http(s) URL |
 | `sb read` | elements as `[n] role "name"` and their state, then page text (lines starting with `\|`) |
-| `sb click <n>` | clicks element n |
+| `sb click <n>` | clicks element n, after you allow it (see below) |
 | `sb type <n> <text>` | replaces the text of field n; `""` clears it |
 | `sb upload <n> <file>` | gives a file to file input n |
 | `sb shot [path]` | saves a PNG of the visible page and prints its path |
+| `sb watch <url>` | downloads a public video and makes sheets of its frames, so an agent can look at it |
 
 Numbers come from the last `sb read` of that tab. If the URL or the element has changed, the
 command fails with `element <n> is stale, run: sb read`.
@@ -42,6 +44,19 @@ such a tab by hand, sb answers "stay" for you; use `sb open` or `sb stop` instea
 
 Data is kept in `~/.local/share/social-browser` (or `$XDG_DATA_HOME/social-browser`, or `$SB_HOME`).
 `SB_CHROME` picks another Chrome binary.
+
+## Approval
+
+Before sb clicks a button, a window shows you the site, the button and the page, and you choose: do not
+allow, allow once, or always allow that button on that site. Closing the window means no. After 5 minutes
+without an answer the click fails, so give your agent's `sb click` a time limit of at least 6 minutes.
+
+Text fields, links to another page, and pages on your own computer (`localhost`) need no approval.
+Typing and uploading do not ask either, and a site may save those as a draft by itself.
+
+Do not choose "always" for a button that publishes, sends or deletes. sb knows a button only by its site,
+type and name, so every "Save" on a site counts as the same one. To take an answer back, edit or delete
+`allowed.json` in the data folder.
 
 ## Limits
 
@@ -57,8 +72,8 @@ Data is kept in `~/.local/share/social-browser` (or `$XDG_DATA_HOME/social-brows
 
 ## Risks
 
-- **There is no approval gate yet.** Nothing in sb stops a click on "Publish". Tell your agent to ask
-  you before it publishes, deletes or sends anything.
+- The approval window stops an agent that uses sb. It cannot stop a program that goes around sb, for
+  example by editing `allowed.json`. A link that deletes something as soon as it is opened is not caught.
 - Sites may restrict or ban automated accounts. sb does not hide that it is automation.
 - Any program running as your user can use the socket, and so your signed-in accounts.
 - `sb read` hides password fields and remembers them after a "show password" button. A password that was

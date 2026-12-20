@@ -131,6 +131,7 @@ test('each site has the right URL and keeps one tab, without reloading, with its
   await open('instagram', 'https://www.instagram.com');
   assert.equal(await open('youtube', 'https://studio.youtube.com'), yt, 'youtube tab was not reused');
   assert.equal(siteHits.filter((h) => h.host === 'studio.youtube.com' && h.path === '/').length, 1, 'youtube was reloaded');
+  fs.writeFileSync(path.join(box.home, 'allowed.json'), JSON.stringify(['studio.youtube.com button "Site button"']));
   await box.ok(['click', n]); // same page, so the number from its last read still holds
   await waitFor('click on the current tab', () => siteLog.length);
   assert.deepEqual(siteLog, [{ ev: 'site-click', host: 'studio.youtube.com' }]);
