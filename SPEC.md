@@ -1,16 +1,31 @@
 # Nodgate
 
 A terminal command, `nodgate`, drives the installed Google Chrome with its own separate
-profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies.
+profile. Linux, macOS and Windows. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies.
 
 ## Paths
 
-- Data dir: `$NODGATE_HOME`, else `${XDG_DATA_HOME:-~/.local/share}/nodgate`. Mode 0700.
+- Data dir: `$NODGATE_HOME`, else Linux `${XDG_DATA_HOME:-~/.local/share}/nodgate`, macOS
+  `~/Library/Application Support/Nodgate`, Windows `%LOCALAPPDATA%\Nodgate`. Mode 0700 (Windows has no modes;
+  `%LOCALAPPDATA%` is private to the user).
 - Chrome profile: `<data dir>/profile`. Never read, copy or touch the user's normal Chrome profile.
-- Socket: `<data dir>/nodgate.sock`, mode 0600. Daemon log: `<data dir>/daemon.log`, mode 0600.
+- Socket: Linux and macOS `<data dir>/nodgate.sock`, mode 0600, its path at most 107 (macOS 103) bytes. Windows: a
+  named pipe `\\.\pipe\nodgate-<sha256 of the key, 32 hex>`; the key is 32 random bytes in `<data dir>/nodgate.key`, new at
+  every start, removed at stop. The client sends `{"nonce"}`, the daemon answers `{"proof"}` = HMAC-SHA256(key,
+  `daemon:<nonce>`), and only then the client sends its command with `auth` = HMAC-SHA256(key, `client:<nonce>`).
+  Either side closes the pipe on a wrong proof.
+- Daemon log: `<data dir>/daemon.log`, mode 0600.
 - Screenshots: `<data dir>/shots/`, unless a path is given.
-- Chrome binary: `$NODGATE_CHROME`, else the first of `google-chrome`, `google-chrome-stable`,
-  `chromium`, `chromium-browser` on PATH.
+- Chrome binary: `$NODGATE_CHROME`, else on Linux the first of `google-chrome`, `google-chrome-stable`,
+  `chromium`, `chromium-browser` on PATH; on macOS `Google Chrome.app`, then `Chromium.app`, in `/Applications`, then
+  `~/Applications`; on Windows `Google\Chrome\Application\chrome.exe` in `%PROGRAMFILES%`, `%PROGRAMFILES(X86)%`,
+  `%LOCALAPPDATA%`.
+- Profile lock, held while login or the daemon runs: Linux the abstract socket `\0nodgate-<uid>-<hash of data dir>`,
+  macOS the socket file `<data dir>/lock` (put in place with link(); one that nobody answers is taken over), Windows the
+  named pipe `\\.\pipe\nodgate-lock-<hash of data dir>`. With the lock held, a Chrome on the profile that has
+  `--remote-debugging-pipe` lost its daemon and is ended (Linux and macOS find it by Chrome's `SingletonLock`; on
+  Windows nodgate only waits for it to quit); any other Chrome on the profile makes start and login fail.
+- Linux only: `--class=nodgate` and the desktop entry, so the window shows as Nodgate.
 
 ## Processes
 
@@ -23,7 +38,9 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 - `nodgate login` and `nodgate start` refuse, with a clear message, while the profile is in use.
 - A stale socket or a crashed daemon must not block the next start. If Chrome is closed by the
   user, the daemon exits and removes the socket.
-- `NODGATE_HEADLESS=1` adds `--headless=new`. It exists for tests.
+- `NODGATE_HEADLESS=1` adds `--headless=new`, and `NODGATE_TEST_FLAGS` (a JSON array) adds Chrome flags. They exist
+  for tests.
+- On Windows signals barely exist: `nodgate stop` is the way to stop.
 - No disguises: no user-agent changes, no stealth flags, no hiding of automation, no CAPTCHA code.
 
 ## Commands
@@ -74,7 +91,7 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 - Errors go to stderr as one line, `nodgate: <message>`, exit code 1. Usage errors exit 2.
 - Every wait has a timeout; a command never hangs for ever. A page that never finishes loading delays one command, not all.
 - If something fails after a click, Enter or choice has reached the page, the error says that it may already have worked.
-- `start` and `login` fail without a display, and when Chrome cannot write its profile (Chromium from Snap).
+- `start` and `login` fail without a display (Linux), and when Chrome cannot write its profile (Chromium from Snap).
 
 ## Approval
 
@@ -114,4 +131,4 @@ in the file is skipped and counted, not fatal.
 
 ## Not included
 
-Side panel, stats, scheduler, Mac and Windows.
+Side panel, stats, scheduler. On Mac and Windows: an app bundle or shortcut with the Nodgate icon.

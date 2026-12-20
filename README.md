@@ -50,23 +50,24 @@ it, and opens no network port. It has no npm dependencies, so there is little co
 | Which browser | Its own Chrome profile, signed in only to what you give it | Your everyday Chrome, with all your logins | Its own profile, one per project by default |
 | Uploading a video | Any size (61 MB tested on all three sites) | In our use it stopped at 10 MB, so you attached the video yourself | Has an upload tool; not tested here |
 | Record of what it did | `nodgate log` | Not checked | Not checked |
-| Runs on | Linux | Chrome on your desktop | Linux, Mac and Windows |
+| Runs on | Linux, Mac and Windows | Chrome on your desktop | Linux, Mac and Windows |
 | Made for | Routine work on your social accounts from a terminal agent | Working with Claude in the browser you already use | Testing and automating websites |
 
 The facts about the other two come from their documentation in December 2026 and from our own use; check the current
 versions before you rely on them. The token numbers come from the measurements above.
 
 **When not to use it:** if an official API already does what you need, use that. Nodgate is for the parts of the sites
-that have no API for you, such as posting from a personal account or reading the statistics pages. It runs only on Linux.
+that have no API for you, such as posting from a personal account or reading the statistics pages.
 
 ## Requirements
 
-- Linux with a desktop: signing in and the approval window need a screen
+- Linux with a desktop, macOS, or Windows 10 or newer: signing in and the approval window need a screen
 - Node 22.2 or newer
-- Google Chrome, or Chromium from your distribution's packages. Chromium from Snap, the usual one on Ubuntu, does not work
-- only for `nodgate watch`: `ffmpeg` and a current `yt-dlp`
+- Google Chrome. On Linux also Chromium from your distribution's packages; Chromium from Snap, the usual one on Ubuntu,
+  does not work. On a Mac also Chromium.app
+- only for `nodgate watch`: `ffmpeg` and a current `yt-dlp` on your PATH (on Windows the `.exe` files)
 
-There are no npm dependencies. Mac and Windows are not supported.
+There are no npm dependencies. Mac and Windows are new and so far tested only by the automatic tests.
 
 ## Install
 
@@ -78,6 +79,8 @@ nodgate login    # sign in to each site, then close the window
 nodgate start
 ```
 
+The same commands work in the Mac Terminal and in Windows PowerShell.
+
 If `npm link` fails with `EACCES`, let npm install into your home folder, then run it again:
 
 ```sh
@@ -86,9 +89,15 @@ export PATH="$HOME/.npm-global/bin:$PATH"    # also add this line to ~/.profile
 ```
 
 To update: `nodgate stop`, `git pull`, `nodgate start`. To uninstall: `nodgate stop`, `npm unlink -g nodgate`, and
-delete `~/.local/share/nodgate`, which also deletes the logins. `nodgate start` and `nodgate login` also add
-`~/.local/share/applications/nodgate.desktop` and `~/.local/share/icons/hicolor/scalable/apps/nodgate.svg`, so that
-your desktop shows the window as Nodgate with its own icon; delete those two files too.
+delete the data folder, which also deletes the logins:
+
+- Linux: `~/.local/share/nodgate`. `nodgate start` and `nodgate login` also add
+  `~/.local/share/applications/nodgate.desktop` and `~/.local/share/icons/hicolor/scalable/apps/nodgate.svg`, so that
+  your desktop shows the window as Nodgate with its own icon; delete those two files too.
+- Mac: `~/Library/Application Support/Nodgate`
+- Windows: `%LOCALAPPDATA%\Nodgate`
+
+On Mac and Windows the window shows as Google Chrome, with Chrome's icon.
 
 ## Commands
 
@@ -125,7 +134,8 @@ Pop-up dialogs are dismissed and reported. Only `nodgate open` and `nodgate stop
 yes, so unsaved work on a page is lost when you open something else or stop. If you close or reload
 such a tab by hand, nodgate answers "stay" for you; use `nodgate open` or `nodgate stop` instead.
 
-Data is kept in `~/.local/share/nodgate` (or `$XDG_DATA_HOME/nodgate`, or `$NODGATE_HOME`).
+Data is kept in `$NODGATE_HOME`, else on Linux `~/.local/share/nodgate` (or `$XDG_DATA_HOME/nodgate`), on a Mac
+`~/Library/Application Support/Nodgate` and on Windows `%LOCALAPPDATA%\Nodgate`.
 `NODGATE_CHROME` picks another Chrome binary.
 
 `log.jsonl` in that folder records every open, click, type, press, choose and upload, with the text that was
@@ -179,6 +189,16 @@ an answer back, edit or delete `allowed.json` in the data folder.
 - Other users of the same computer can see the text of a `nodgate type` command while it runs, and can keep nodgate from
   starting. They cannot use your accounts.
 - Any program running as your user can use the socket, and so your signed-in accounts.
+- Windows has no file modes. The data folder is private because `%LOCALAPPDATA%` belongs to you; if you set
+  `NODGATE_HOME`, keep it inside your user folder.
+- On Windows nodgate listens on a named pipe instead of a socket. Its name comes from a random key in the data folder,
+  and the two ends prove to each other that they know the key before a command is sent, so a program of another user
+  that takes the name first gets no command and cannot answer one. Node cannot set the pipe's access list or tell
+  Windows how far the other end may act as you. Other users can see the pipe's name while nodgate runs. If nodgate
+  crashes, a service account (one allowed to act as other users) could take that name, and when your next command
+  connects it could act as you on that computer. The command itself fails and is not sent.
+- On a Mac, two `nodgate start` at the same moment, right after nodgate was killed, could rarely both start, and the
+  second could close the Chrome of the first.
 - `nodgate read` hides password fields and remembers them after a "show password" button. A password that was
   already revealed before the first `nodgate read` of a page, or a password field that the page swaps for a new
   text field, can still be shown to the agent.
@@ -189,6 +209,7 @@ an answer back, edit or delete `allowed.json` in the data folder.
 ## Tests
 
 `npm test` needs Chrome or Chromium, `openssl`, `ffmpeg` and `yt-dlp`; without the last three some tests are skipped. It
-uses only local pages and temporary folders, never your own profile.
+uses only local pages and temporary folders, never your own profile. On Mac and Windows the tests that need what only Linux
+has are skipped and say why.
 
 Found a security problem? See [SECURITY.md](SECURITY.md).
