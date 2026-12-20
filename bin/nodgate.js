@@ -7,24 +7,24 @@ import { fileURLToPath } from 'node:url';
 import { KEYS, SITES, chromeArgs, claimProfile, clean, findChrome, paths } from '../src/common.js';
 
 const USAGE = `usage:
-  sb login               sign in by hand, then close the window
-  sb start | stop | status
-  sb open <site or url>  sites: ${Object.keys(SITES).join(', ')}
-  sb read [--new] [--buttons] [--links]
-                         numbered elements and page text; only what changed since
-                         the last read; without the page text; with the address
-                         of each link
-  sb click <n>
-  sb type [--add] <n> <text>
-                         replaces what is in the field; --add puts the text after it
-  sb press <n> <key>     keys: ${Object.keys(KEYS).join(', ')}
-  sb choose <n> <option> picks an option of a dropdown by its text
-  sb upload <n> <file>
-  sb wait <text> [seconds]
-                         waits until the page shows the text; 30 s, or up to 120
-  sb shot [path]
-  sb log [count]         the last actions; 20, or as many as you say
-  sb watch <url>         download a video and make sheets of its frames`;
+  nodgate login               sign in by hand, then close the window
+  nodgate start | stop | status
+  nodgate open <site or url>  sites: ${Object.keys(SITES).join(', ')}
+  nodgate read [--new] [--buttons] [--links]
+                              numbered elements and page text; only what changed since
+                              the last read; without the page text; with the address
+                              of each link
+  nodgate click <n>
+  nodgate type [--add] <n> <text>
+                              replaces what is in the field; --add puts the text after it
+  nodgate press <n> <key>     keys: ${Object.keys(KEYS).join(', ')}
+  nodgate choose <n> <option> picks an option of a dropdown by its text
+  nodgate upload <n> <file>
+  nodgate wait <text> [seconds]
+                              waits until the page shows the text; 30 s, or up to 120
+  nodgate shot [path]
+  nodgate log [count]         the last actions; 20, or as many as you say
+  nodgate watch <url>         download a video and make sheets of its frames`;
 
 // command -> [fewest, most] arguments
 const ARGS = { login: [0, 0], start: [0, 0], stop: [0, 0], status: [0, 0], open: [1, 1], read: [0, 3],
@@ -32,7 +32,7 @@ const ARGS = { login: [0, 0], start: [0, 0], stop: [0, 0], status: [0, 0], open:
   wait: [1, 2], shot: [0, 1], log: [0, 1], watch: [1, 1] };
 
 function fail(message, code = 1) {
-  console.error(`sb: ${clean(message.replace(/\s*\n\s*/g, ' '))}`);
+  console.error(`nodgate: ${clean(message.replace(/\s*\n\s*/g, ' '))}`);
   process.exitCode = code;
 }
 
@@ -45,7 +45,7 @@ function request(cmd, args, ms) {
     let data = '';
     socket.setEncoding('utf8');
     socket.setTimeout(ms, () => socket.destroy(new Error(`no answer in ${ms / 1000} s`)));
-    socket.on('error', (e) => no(/ENOENT|ECONNREFUSED/.test(e.code) ? new NotRunning('not running, run: sb start') : e));
+    socket.on('error', (e) => no(/ENOENT|ECONNREFUSED/.test(e.code) ? new NotRunning('not running, run: nodgate start') : e));
     socket.on('connect', () => socket.write(`${JSON.stringify({ cmd, args })}\n`));
     socket.on('data', (d) => {
       data += d;
@@ -67,7 +67,7 @@ async function login() {
   const chrome = spawn(findChrome(), chromeArgs(p.profile, ...Object.values(SITES)), { stdio: 'ignore' });
   const code = await new Promise((ok, no) => { chrome.on('error', no).on('exit', ok); });
   if (code) throw new Error(`Chrome exited with code ${code}`);
-  return 'Chrome closed. Next: sb start';
+  return 'Chrome closed. Next: nodgate start';
 }
 
 async function start() {
@@ -133,14 +133,14 @@ async function main([cmd, ...args]) {
     process.exitCode = 2;
     return;
   }
-  if (!Object.hasOwn(ARGS, cmd)) return fail(`unknown command ${cmd}, run: sb help`, 2);
+  if (!Object.hasOwn(ARGS, cmd)) return fail(`unknown command ${cmd}, run: nodgate help`, 2);
   const add = cmd === 'type' && args[0] === '--add';
   if (add) args.shift();
   const [least, most] = ARGS[cmd];
-  if (args.length < least || args.length > most) return fail(`wrong number of arguments for ${cmd}, run: sb help`, 2);
+  if (args.length < least || args.length > most) return fail(`wrong number of arguments for ${cmd}, run: nodgate help`, 2);
   if (/^(click|type|press|choose|upload)$/.test(cmd) && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not an element number: ${args[0]}`, 2);
   if (cmd === 'read' && !args.every((a) => /^--(new|buttons|links)$/.test(a))) return fail('read takes only --new, --buttons and --links', 2);
-  if (cmd === 'press' && !Object.hasOwn(KEYS, args[1])) return fail(`not a key sb can press (${Object.keys(KEYS).join(', ')}): ${args[1]}`, 2);
+  if (cmd === 'press' && !Object.hasOwn(KEYS, args[1])) return fail(`not a key nodgate can press (${Object.keys(KEYS).join(', ')}): ${args[1]}`, 2);
   if (cmd === 'wait' && !args[0]) return fail('wait needs a text to look for', 2);
   if (cmd === 'wait' && args.length > 1 && !(/^[1-9]\d{0,2}$/.test(args[1]) && args[1] <= 120)) return fail(`not a number of seconds from 1 to 120: ${args[1]}`, 2);
   if (cmd === 'log' && args.length && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not a number of actions: ${args[0]}`, 2);

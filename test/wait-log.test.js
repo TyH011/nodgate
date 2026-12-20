@@ -63,9 +63,9 @@ test('wait prints title, URL and only the matching lines when the text is alread
 test('wait does not match its own title and url lines, other case, or a password', async () => {
   await visit('/static');
   for (const text of ['Needle', 'title:', 'url: ', '/static', 'First line', SECRET]) {
-    const r = await box.sb(['wait', text, '1']);
+    const r = await box.nodgate(['wait', text, '1']);
     assertError(r);
-    assert.equal(r.err.trim(), `sb: "${text}" did not appear in 1 s`);
+    assert.equal(r.err.trim(), `nodgate: "${text}" did not appear in 1 s`);
     assert.equal(r.out, '');
   }
 });
@@ -73,7 +73,7 @@ test('wait does not match its own title and url lines, other case, or a password
 test('wait returns when the text appears, its numbers work, and read --new still shows it', async () => {
   const before = await visit('/later');
   assert.doesNotMatch(before, /upload done/);
-  const run = box.sb(['wait', 'Publish', '30']);
+  const run = box.nodgate(['wait', 'Publish', '30']);
   await release();
   const r = await run;
   assert.equal(r.code, 0, r.err);
@@ -88,7 +88,7 @@ test('wait returns when the text appears, its numbers work, and read --new still
 
 test('wait goes on over a navigation', async () => {
   await visit('/moves');
-  const run = box.sb(['wait', 'upload done', '30']);
+  const run = box.nodgate(['wait', 'upload done', '30']);
   await release();
   const r = await run;
   assert.equal(r.code, 0, r.err);
@@ -99,15 +99,15 @@ test('wait goes on over a navigation', async () => {
 test('wait times out near its limit', async () => {
   await visit('/static');
   const start = Date.now();
-  assertError(await box.sb(['wait', 'never', '2']), /"never" did not appear in 2 s/);
+  assertError(await box.nodgate(['wait', 'never', '2']), /"never" did not appear in 2 s/);
   const ms = Date.now() - start;
   assert.ok(ms >= 2000 && ms < 8000, `${ms} ms`);
-  assertError(await box.sb(['wait', 'bad\x1b[31m\u202e\ntext', '1'])); // one line, no control characters
+  assertError(await box.nodgate(['wait', 'bad\x1b[31m\u202e\ntext', '1'])); // one line, no control characters
 });
 
 test('wait: wrong arguments exit 2', async () => {
   for (const args of [[], ['x', 'abc'], ['x', '-1'], ['x', '121'], ['x', '1e9'], ['x', 'NaN'], ['x', ''], ['x', '0'], ['x', '1.5'], ['']]) {
-    const r = await box.sb(['wait', ...args], { timeout: 10_000 });
+    const r = await box.nodgate(['wait', ...args], { timeout: 10_000 });
     assert.equal(r.code, 2, `wait ${JSON.stringify(args)} gave exit ${r.code}: ${r.err}`);
   }
 });
@@ -119,7 +119,7 @@ test('wait takes 120 seconds', async () => {
 
 test('a killed wait frees the daemon', async () => {
   await visit('/static');
-  await assert.rejects(box.sb(['wait', 'never', '120'], { timeout: 1500 }), /did not finish/);
+  await assert.rejects(box.nodgate(['wait', 'never', '120'], { timeout: 1500 }), /did not finish/);
   assert.match((await box.ok(['read'], { timeout: 10_000 })).out, /first line/);
 });
 
@@ -174,7 +174,7 @@ test('failed actions are logged with the error', async () => {
   for (const args of [['type', n, 'x'], ['press', n, 'Enter'], ['choose', n, 'Private'], ['choose', pick(out, 'Privacy').n, 'Nope'],
     ['upload', n, box.work], ['click', '9999'], ['open', 'http://nowhere.test/']]) {
     const before = entries().length;
-    const r = await box.sb(args);
+    const r = await box.nodgate(args);
     assertError(r);
     assert.equal(entries().length, before + 1, args.join(' '));
     const e = entries().at(-1);
@@ -186,20 +186,20 @@ test('failed actions are logged with the error', async () => {
 test('URLs are logged without query, fragment, user name and password, also when they fail', async () => {
   await box.ok(['open', `${web.url}/actions?token=tok-query#tok-hash`]);
   assert.equal(entries().at(-1).target, `${web.url}/actions`);
-  assertError(await box.sb(['open', 'http://nowhere.test/p?token=tok-query#tok-hash']));
+  assertError(await box.nodgate(['open', 'http://nowhere.test/p?token=tok-query#tok-hash']));
   assert.equal(entries().at(-1).target, 'http://nowhere.test/p');
   await box.ok(['open', `${web.url.replace('//', '//tok-user:tok-pass@')}/actions`]);
   assert.equal(entries().at(-1).target, `${web.url}/actions`);
   for (const url of ['http://tok-user:tok-pass@nowhere.test/', 'ftp://tok-user:tok-pass@nowhere.test/',
     'http://tok-user:tok-pass@[bad/?tok-query', 'HTTP://tok-user:tok-pass@NOWHERE.test/?tok-query']) {
-    assertError(await box.sb(['open', url]));
+    assertError(await box.nodgate(['open', url]));
     assert.equal(entries().at(-1).command, 'open');
     assert.doesNotMatch(fs.readFileSync(file(), 'utf8'), /tok-/, url);
   }
 });
 
 test('a URL with "$&" does not bring its query back into the log', async () => {
-  assertError(await box.sb(['open', 'http://nowhere.test/$&?dollar-token']));
+  assertError(await box.nodgate(['open', 'http://nowhere.test/$&?dollar-token']));
   assert.equal(entries().at(-1).command, 'open');
   assert.doesNotMatch(fs.readFileSync(file(), 'utf8'), /dollar-token/);
 });
@@ -207,11 +207,11 @@ test('a URL with "$&" does not bring its query back into the log', async () => {
 test('text for a password field never reaches the log, also when the number is old', async () => {
   const out = await visit('/actions');
   const pass = pick(out, 'Pass').n;
-  for (const add of [[], ['--add']]) assertRefused(await box.sb(['type', ...add, pass, 'pw-direct']), /password/i);
-  assertRefused(await box.sb(['type', pick(out, 'Turns').n, 'pw-turned']), /password/i);
+  for (const add of [[], ['--add']]) assertRefused(await box.nodgate(['type', ...add, pass, 'pw-direct']), /password/i);
+  assertRefused(await box.nodgate(['type', pick(out, 'Turns').n, 'pw-turned']), /password/i);
   await web.logged('control: the field turned', (l) => l.ev === 'turned');
   await box.ok(['open', `${web.url}/actions`]); // no read: a new page may give out the same numbers again
-  assertStale(await box.sb(['type', pass, 'pw-stale']), pass);
+  assertStale(await box.nodgate(['type', pass, 'pw-stale']), pass);
   assert.deepEqual(entries().slice(-5).map((e) => e.command), ['type', 'type', 'type', 'open', 'type']);
   assert.doesNotMatch(fs.readFileSync(file(), 'utf8'), /pw-/);
 });
@@ -220,7 +220,7 @@ test('a failed type is logged without its text', async () => {
   const out = await visit('/actions');
   const n = (name) => pick(out, name).n;
   for (const args of [[n('Alpha'), 'txt-button'], ['--add', n('Alpha'), 'txt-add'], [n('Thief'), 'txt-stolen'], [n('Day'), 'txt-date'], ['9999', 'txt-stale']]) {
-    assertError(await box.sb(['type', ...args]));
+    assertError(await box.nodgate(['type', ...args]));
     const e = entries().at(-1);
     assert.equal(e.command, 'type');
     assert.ok(!('text' in e) && e.result !== 'ok', JSON.stringify(e));
@@ -244,10 +244,10 @@ test('log prints one line per action, newest last, and no page can forge a line'
   assert.equal(last.length, 3, last.join('\n'));
   ['text-one', 'text-two', 'text-three'].forEach((t, i) => assert.ok(last[i].includes(t), last.join('\n')));
   await box.ok(['click', /\[(\d+)\] button "Evil/.exec(out)[1]]);
-  const [only, ...rest] = await lines('1'); // box.sb() rejects control characters
+  const [only, ...rest] = await lines('1'); // box.nodgate() rejects control characters
   assert.match(only, /click.*Evil/);
   assert.deepEqual(rest, []);
-  for (const bad of ['abc', '-1', '1.5', '0', '']) assert.equal((await box.sb(['log', bad])).code, 2, bad);
+  for (const bad of ['abc', '-1', '1.5', '0', '']) assert.equal((await box.nodgate(['log', bad])).code, 2, bad);
 });
 
 test('a log that cannot be written gives a warning, and the action is done once', async () => {
@@ -289,7 +289,7 @@ test('log works without the daemon: damaged lines are skipped and counted, 20 li
   assert.match(r.out, /B1[^]*B2/);
   assert.match(r.out + r.err, /\b[56]\b.*(damaged|skipped|unreadable)|(damaged|skipped|unreadable).*\b[56]\b/i);
   fs.rmSync(file());
-  const none = await box.sb(['log']);
-  assert.ok(none.code === 0 || /^sb: [^\n]+\n$/.test(none.err), none.err);
-  for (const args of [['press', '1', 'Enter'], ['choose', '1', 'x'], ['wait', 'x', '1']]) assertError(await box.sb(args), /not running/);
+  const none = await box.nodgate(['log']);
+  assert.ok(none.code === 0 || /^nodgate: [^\n]+\n$/.test(none.err), none.err);
+  for (const args of [['press', '1', 'Enter'], ['choose', '1', 'x'], ['wait', 'x', '1']]) assertError(await box.nodgate(args), /not running/);
 });

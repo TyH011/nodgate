@@ -1,53 +1,53 @@
-# social-browser
+# Nodgate
 
-A terminal command, `sb`, drives the installed Google Chrome with its own separate
+A terminal command, `nodgate`, drives the installed Google Chrome with its own separate
 profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies.
 
 ## Paths
 
-- Data dir: `$SB_HOME`, else `${XDG_DATA_HOME:-~/.local/share}/social-browser`. Mode 0700.
+- Data dir: `$NODGATE_HOME`, else `${XDG_DATA_HOME:-~/.local/share}/nodgate`. Mode 0700.
 - Chrome profile: `<data dir>/profile`. Never read, copy or touch the user's normal Chrome profile.
-- Socket: `<data dir>/sb.sock`, mode 0600. Daemon log: `<data dir>/daemon.log`, mode 0600.
+- Socket: `<data dir>/nodgate.sock`, mode 0600. Daemon log: `<data dir>/daemon.log`, mode 0600.
 - Screenshots: `<data dir>/shots/`, unless a path is given.
-- Chrome binary: `$SB_CHROME`, else the first of `google-chrome`, `google-chrome-stable`,
+- Chrome binary: `$NODGATE_CHROME`, else the first of `google-chrome`, `google-chrome-stable`,
   `chromium`, `chromium-browser` on PATH.
 
 ## Processes
 
-- `sb login` opens Chrome with our profile and NO debugging or automation flags, with one tab
+- `nodgate login` opens Chrome with our profile and NO debugging or automation flags, with one tab
   per site, so the user signs in by hand. It returns when that Chrome closes.
-- `sb start` starts a background daemon. The daemon launches Chrome with
+- `nodgate start` starts a background daemon. The daemon launches Chrome with
   `--remote-debugging-pipe` (fd 3 in, fd 4 out, NUL-separated JSON) and keeps the pipe.
-  Never open a TCP debugging port. `sb start` returns once the daemon answers.
+  Never open a TCP debugging port. `nodgate start` returns once the daemon answers.
 - All other commands send one JSON line to the Unix socket and print the reply.
-- `sb login` and `sb start` refuse, with a clear message, while the profile is in use.
+- `nodgate login` and `nodgate start` refuse, with a clear message, while the profile is in use.
 - A stale socket or a crashed daemon must not block the next start. If Chrome is closed by the
   user, the daemon exits and removes the socket.
-- `SB_HEADLESS=1` adds `--headless=new`. It exists for tests.
+- `NODGATE_HEADLESS=1` adds `--headless=new`. It exists for tests.
 - No disguises: no user-agent changes, no stealth flags, no hiding of automation, no CAPTCHA code.
 
 ## Commands
 
 | Command | Behaviour |
 |---|---|
-| `sb login` | see above |
-| `sb start` / `sb stop` | start or stop daemon and Chrome; stopping closes Chrome cleanly so logins are saved |
-| `sb status` | `running` or `not running`; exit 0 / 1 |
-| `sb open <site or url>` | `youtube` = https://studio.youtube.com, `tiktok` = https://www.tiktok.com/tiktokstudio, `instagram` = https://www.instagram.com. One tab is kept per site and reused. Also accepts http(s) URLs (reusing the current tab); refuses every other scheme. Makes that tab current, waits for load, prints title and URL |
-| `sb read` | prints title, URL, visible text, and visible interactive elements, each as `[n] role "name"` plus its value or state. File inputs are listed even when hidden. Covers open shadow roots and same-origin iframes. Never prints the value of a password field |
-| `sb click <n>` | scrolls into view and clicks with real CDP mouse events |
-| `sb type <n> <text>` | focuses, replaces the existing content, types. Works for input, textarea and contenteditable. Refuses password fields |
-| `sb type --add <n> <text>` | like `type`, but puts the text at the end and keeps what is there. `--add` counts only as the first argument |
-| `sb press <n> <key>` | focuses field n (same fields as `type`, same refusals) and presses one key with real CDP key events: `Enter`, `Escape`, `ArrowUp` or `ArrowDown`. Other keys are a usage error. The caret goes to the end first, unless the field already has the focus. Refuses date and time fields, where an arrow would change the value. If a handler moves the focus during the key, the other field must get neither the character nor the form submit |
-| `sb choose <n> <option>` | picks an option of a `<select>` by its visible text (whitespace collapsed, exact, case-sensitive) and fires `input` and `change`. Errors when n is not a `<select>`, is disabled, is `multiple`, or when no option, a disabled one, or more than one matches; the error for no match lists the options, cut if long. An `<option label>` is matched by its label. If the page does not keep the choice: exit 1 |
-| `sb wait <text> [seconds]` | waits until a line of `sb read` contains the text (case-sensitive), then prints title, URL and only the matching lines. Default 30 s, at most 120. On timeout: `"<text>" did not appear in <s> s`, exit 1. Does not change what `read --new` compares with, and survives a navigation while it waits. Never matches its own title/url lines. Numbers it prints work at once. Empty text, or seconds that are not a whole number from 1 to 120, are usage errors |
-| `sb log [count]` | prints the last actions, newest last, default 20. Works without the daemon. A count below 1 is a usage error |
-| `sb upload <n> <file>` | `DOM.setFileInputFiles` on file input n with the absolute path; no size limit. Errors if the file is missing, is not a regular file, or n is not a file input |
-| `sb shot [path]` | PNG of the visible page; prints the absolute path |
-| `sb watch <url>` | runs yt-dlp (never with the user's config or cookies) and ffmpeg, without the daemon. Saves `video.mp4` and sheets of 10 frames in `<data dir>/watched/`; one frame a second, at most 300 |
+| `nodgate login` | see above |
+| `nodgate start` / `nodgate stop` | start or stop daemon and Chrome; stopping closes Chrome cleanly so logins are saved |
+| `nodgate status` | `running` or `not running`; exit 0 / 1 |
+| `nodgate open <site or url>` | `youtube` = https://studio.youtube.com, `tiktok` = https://www.tiktok.com/tiktokstudio, `instagram` = https://www.instagram.com. One tab is kept per site and reused. Also accepts http(s) URLs (reusing the current tab); refuses every other scheme. Makes that tab current, waits for load, prints title and URL |
+| `nodgate read` | prints title, URL, visible text, and visible interactive elements, each as `[n] role "name"` plus its value or state. File inputs are listed even when hidden. Covers open shadow roots and same-origin iframes. Never prints the value of a password field |
+| `nodgate click <n>` | scrolls into view and clicks with real CDP mouse events |
+| `nodgate type <n> <text>` | focuses, replaces the existing content, types. Works for input, textarea and contenteditable. Refuses password fields |
+| `nodgate type --add <n> <text>` | like `type`, but puts the text at the end and keeps what is there. `--add` counts only as the first argument |
+| `nodgate press <n> <key>` | focuses field n (same fields as `type`, same refusals) and presses one key with real CDP key events: `Enter`, `Escape`, `ArrowUp` or `ArrowDown`. Other keys are a usage error. The caret goes to the end first, unless the field already has the focus. Refuses date and time fields, where an arrow would change the value. If a handler moves the focus during the key, the other field must get neither the character nor the form submit |
+| `nodgate choose <n> <option>` | picks an option of a `<select>` by its visible text (whitespace collapsed, exact, case-sensitive) and fires `input` and `change`. Errors when n is not a `<select>`, is disabled, is `multiple`, or when no option, a disabled one, or more than one matches; the error for no match lists the options, cut if long. An `<option label>` is matched by its label. If the page does not keep the choice: exit 1 |
+| `nodgate wait <text> [seconds]` | waits until a line of `nodgate read` contains the text (case-sensitive), then prints title, URL and only the matching lines. Default 30 s, at most 120. On timeout: `"<text>" did not appear in <s> s`, exit 1. Does not change what `read --new` compares with, and survives a navigation while it waits. Never matches its own title/url lines. Numbers it prints work at once. Empty text, or seconds that are not a whole number from 1 to 120, are usage errors |
+| `nodgate log [count]` | prints the last actions, newest last, default 20. Works without the daemon. A count below 1 is a usage error |
+| `nodgate upload <n> <file>` | `DOM.setFileInputFiles` on file input n with the absolute path; no size limit. Errors if the file is missing, is not a regular file, or n is not a file input |
+| `nodgate shot [path]` | PNG of the visible page; prints the absolute path |
+| `nodgate watch <url>` | runs yt-dlp (never with the user's config or cookies) and ffmpeg, without the daemon. Saves `video.mp4` and sheets of 10 frames in `<data dir>/watched/`; one frame a second, at most 300 |
 
-- Element numbers belong to the last `sb read` of that tab. Commands fail with
-  `element <n> is stale, run: sb read` after navigation, after any URL change (pushState included),
+- Element numbers belong to the last `nodgate read` of that tab. Commands fail with
+  `element <n> is stale, run: nodgate read` after navigation, after any URL change (pushState included),
   or if the element is gone, was replaced by a copy, or changed role, name or link target.
   Known limit: a list that reuses a row without changing the URL or the label is not detected.
 - An unchanged element keeps its number in the next read; numbers are never reused within a document. So
@@ -67,16 +67,16 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 - Nothing is skipped silently: `click` reports a new tab and its URL (the current tab
   stays current), and `read` reports
   cross-origin frames it does not show.
-- `sb stop` when not running prints `not running`, exit 0. `sb` without arguments prints usage, exit 2.
+- `nodgate stop` when not running prints `not running`, exit 0. `nodgate` without arguments prints usage, exit 2.
   `stop` says so if Chrome had to be killed, because logins may not be saved.
-- `sb type <n> ""` clears the field. Text starting with `-` is typed literally.
-- `sb open <site>` from another tab returns to the site's tab without reloading it.
-- Errors go to stderr as one line, `sb: <message>`, exit code 1. Usage errors exit 2.
+- `nodgate type <n> ""` clears the field. Text starting with `-` is typed literally.
+- `nodgate open <site>` from another tab returns to the site's tab without reloading it.
+- Errors go to stderr as one line, `nodgate: <message>`, exit code 1. Usage errors exit 2.
 - Every wait has a timeout; a command never hangs for ever.
 
 ## Approval
 
-- `click` asks the person first, in a window that no `sb` command can reach. It fails closed: everything
+- `click` asks the person first, in a window that no `nodgate` command can reach. It fails closed: everything
   needs approval except text fields, `<a>` links to another http(s) page, and loopback hosts.
 - The page does not notice the window: it keeps the focus, so a list of suggestions stays open.
 - Answers: no, once, always. Closing the window, 5 minutes of silence, or a caller that is gone mean no.
@@ -104,7 +104,7 @@ tokens, and without user name and password. Text meant for a password field is n
 text is not logged at all. Closing the approval window is `no`; silence or a caller that is gone is `no answer`.
 Each entry starts on a new line even after a half-written one. If the log cannot be written the action's reply
 gets a `warning:` line; the action itself is not undone or repeated.
-`sb log` prints one line per action and strips untrusted characters like every other output. A damaged line
+`nodgate log` prints one line per action and strips untrusted characters like every other output. A damaged line
 in the file is skipped and counted, not fatal.
 
 ## Not included

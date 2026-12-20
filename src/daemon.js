@@ -53,7 +53,7 @@ function onEvent(method, params, session) {
 
 function currentTab() {
   const tab = tabs.get(current);
-  if (!tab) throw new Error('no page is open, run: sb open <site or url>');
+  if (!tab) throw new Error('no page is open, run: nodgate open <site or url>');
   return tab;
 }
 
@@ -76,17 +76,17 @@ async function evaluate(tab, expression, returnByValue = true) {
 
 const contextLost = (e) => /^(Cannot find context with specified id|Execution context was destroyed|Inspected target navigated or closed|No frame for given id found)/.test(e.message);
 
-/** Runs sb.<call>(from) in the page; retries when a navigation interrupts it. */
+/** Runs nodgate.<call>(from) in the page; retries when a navigation interrupts it. */
 async function inPage(tab, call, from = 0, loadMs = LOAD_MS) {
   for (let tries = 3; ;) {
     await until(() => !tab.loading, loadMs);
     try {
       if (!tab.ctx) {
-        const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: tab.frame, worldName: 'sb' }, tab.session);
+        const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: tab.frame, worldName: 'nodgate' }, tab.session);
         tab.ctx = executionContextId;
-        await evaluate(tab, `void (globalThis.sb || (${install})())`); // Chrome may hand back the same world
+        await evaluate(tab, `void (globalThis.nodgate || (${install})())`); // Chrome may hand back the same world
       }
-      return await evaluate(tab, `sb.${call}(${from})`);
+      return await evaluate(tab, `nodgate.${call}(${from})`);
     } catch (e) {
       if (!contextLost(e) || !--tries) throw e;
       tab.ctx = null;
@@ -94,22 +94,22 @@ async function inPage(tab, call, from = 0, loadMs = LOAD_MS) {
   }
 }
 
-/** Runs sb.<call>(...args) on a numbered element, never in a newer document than the one that was read. */
+/** Runs nodgate.<call>(...args) on a numbered element, never in a newer document than the one that was read. */
 async function onElement(tab, call, [n, ...rest], returnByValue) {
-  const stale = new Error(`element ${n} is stale, run: sb read`);
+  const stale = new Error(`element ${n} is stale, run: nodgate read`);
   if (!tab.ctx) throw stale;
   try {
-    return await evaluate(tab, `sb.${call}(${[Number(n), ...rest].map((v) => JSON.stringify(v))})`, returnByValue);
+    return await evaluate(tab, `nodgate.${call}(${[Number(n), ...rest].map((v) => JSON.stringify(v))})`, returnByValue);
   } catch (e) {
     throw e.message === 'stale' || contextLost(e) ? stale : e;
   }
 }
 
-/** Runs sb.<call> after an action that may have left the page; null if the page is gone. */
+/** Runs nodgate.<call> after an action that may have left the page; null if the page is gone. */
 async function afterwards(tab, call) {
   if (!tab.ctx) return null;
   try {
-    return await evaluate(tab, `sb.${call}`);
+    return await evaluate(tab, `nodgate.${call}`);
   } catch (e) {
     if (contextLost(e)) return null;
     throw e;
@@ -149,16 +149,16 @@ async function inField(tab, n, steps) {
   return guard;
 }
 
-/** After sb set field n: returns `done` only if the page let it keep the value. */
+/** After nodgate set field n: returns `done` only if the page let it keep the value. */
 async function kept(tab, n, value, done) {
   await settle(tab);
   const now = await afterwards(tab, `held(${Number(n)})`);
-  if (now === null) return `${done}\nwarning: the page has changed since, run: sb read to check the value`;
+  if (now === null) return `${done}\nwarning: the page has changed since, run: nodgate read to check the value`;
   if (now !== value) throw new Error(`element ${n} did not keep the value, the page changed it: the field now holds ${JSON.stringify(now)}`);
   return done;
 }
 
-/** Asks the person about an action, in a window that no sb command can reach. Throws `undone` and the reason unless they allow it. */
+/** Asks the person about an action, in a window that no nodgate command can reach. Throws `undone` and the reason unless they allow it. */
 async function approve(tab, n, verb, label, undone) {
   const host = URL.parse(tab.url)?.hostname;
   if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(host)) return;
@@ -281,7 +281,7 @@ const commands = {
       guard = await release(tab);
     }
     if (guard && (!guard.seen.length || /down$/.test(guard.bad))) throw new Error(`element ${n} was not clicked, something covered it at the last moment`);
-    if (guard?.bad) throw new Error(`element ${n} got the mouse press but not the full click, the page moved or covered it; the press may already have worked, run: sb read before trying again`);
+    if (guard?.bad) throw new Error(`element ${n} got the mouse press but not the full click, the page moved or covered it; the press may already have worked, run: nodgate read before trying again`);
     await settle(tab);
     return `clicked [${n}] ${label}`;
   },
@@ -332,7 +332,7 @@ const commands = {
     if (guard && !guard.seen.includes(key)) throw new Error(`${key} was not pressed, element ${n} lost the focus or became a password field`);
     // a page may take the focus away once it has handled the key, so a lost keyup is fine
     if (state === 'lost' || (guard?.bad && guard.bad !== 'keyup')) {
-      throw new Error(`element ${n} got ${key} but then lost the focus or became a password field; the key may already have worked, run: sb read before trying again`);
+      throw new Error(`element ${n} got ${key} but then lost the focus or became a password field; the key may already have worked, run: nodgate read before trying again`);
     }
     await settle(tab);
     return `pressed ${key} in [${n}] ${label}`;
@@ -413,7 +413,7 @@ async function news() {
     t.known = true;
     await until(() => t.url || !tabs.has(t.id), 3000);
   }
-  return [...dialogs.splice(0), ...opened.map((t) => `new tab opened, sb stays on the current one: ${t.url.slice(0, 4000) || 'about:blank'}`)];
+  return [...dialogs.splice(0), ...opened.map((t) => `new tab opened, nodgate stays on the current one: ${t.url.slice(0, 4000) || 'about:blank'}`)];
 }
 
 /** Adds the running action to the log; returns a warning if that fails. */

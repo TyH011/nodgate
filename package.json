@@ -1,11 +1,11 @@
 {
-  "name": "social-browser",
+  "name": "nodgate",
   "version": "0.1.0",
   "private": true,
   "description": "A browser your AI agent can drive to run your social media",
   "license": "MIT",
   "type": "module",
-  "bin": { "sb": "bin/sb.js" },
+  "bin": { "nodgate": "bin/nodgate.js" },
   "engines": { "node": ">=22.2" },
   "os": ["linux"],
   "scripts": { "test": "node --test" }

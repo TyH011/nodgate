@@ -265,7 +265,7 @@ export function install() {
   let release = () => null;
   let lastKey; // the last keydown the guard let through
 
-  /** Blocks these events wherever allowed(event) is false, until sb.release() reports { seen, bad }. */
+  /** Blocks these events wherever allowed(event) is false, until nodgate.release() reports { seen, bad }. */
   function guard(el, types, allowed) {
     release();
     const targets = new Set([el.ownerDocument.defaultView]);
@@ -334,10 +334,10 @@ export function install() {
 
   async function point(n) {
     let el = get(n);
-    if (isFile(el)) throw new Error(`element ${n} is a file input, use: sb upload ${n} <file>`);
-    if (el.tagName === 'SELECT') throw new Error(`element ${n} is a dropdown (<select>), use: sb choose ${n} <option>`);
+    if (isFile(el)) throw new Error(`element ${n} is a file input, use: nodgate upload ${n} <file>`);
+    if (el.tagName === 'SELECT') throw new Error(`element ${n} is a dropdown (<select>), use: nodgate choose ${n} <option>`);
     if (el.matches(':disabled')) throw new Error(`element ${n} is disabled`);
-    if (framesOf(el).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, sb cannot click it safely`);
+    if (framesOf(el).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, nodgate cannot click it safely`);
     await show(el);
     el = get(n);
     if (!visible(el)) throw new Error('stale');
@@ -358,7 +358,7 @@ export function install() {
 
   /** Where element n is, as [left, top, width, height] in fractions of the window, for the approval screenshot. */
   async function mark(n) {
-    if (framesOf(get(n)).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, sb cannot show it for approval`);
+    if (framesOf(get(n)).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, nodgate cannot show it for approval`);
     await show(get(n));
     const el = get(n);
     if (!visible(el)) throw new Error('stale');
@@ -379,7 +379,7 @@ export function install() {
   /** After the mouse has moved to x,y: checks that el is still there, and guards the press. */
   function aim(n, x, y) {
     const el = get(n);
-    if (framesOf(el).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, sb cannot click it safely`);
+    if (framesOf(el).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, nodgate cannot click it safely`);
     const hit = elementAt(x, y);
     const target = hit && activated(hit, el);
     if (target !== el) throw new Error(`element ${n} was not clicked, when the mouse got there it was covered${target ? ` by ${labelOf(target)}` : ''}`);
@@ -392,10 +392,10 @@ export function install() {
   const hasFocus = (el) => [el, ...framesOf(el)].every((x) => x.getRootNode().activeElement === x);
 
   function refusePassword(el, n) {
-    if (isPassword(el)) throw new Error(`element ${n} is a password field, sign in by hand with: sb login`);
+    if (isPassword(el)) throw new Error(`element ${n} is a password field, sign in by hand with: nodgate login`);
   }
 
-  /** Element n, if sb may type into it. */
+  /** Element n, if nodgate may type into it. */
   function field(n) {
     const el = get(n);
     refusePassword(el, n);
@@ -464,12 +464,12 @@ export function install() {
     const el = get(n);
     if (el.tagName !== 'SELECT') throw new Error(`element ${n} is not a dropdown (<select>)`);
     if (el.matches(':disabled')) throw new Error(`element ${n} is disabled`);
-    if (el.multiple) throw new Error(`element ${n} takes more than one option, sb cannot operate it`);
+    if (el.multiple) throw new Error(`element ${n} takes more than one option, nodgate cannot operate it`);
     if (!visible(el)) throw new Error('stale');
     const shown = [...el.options].filter((o) => getComputedStyle(o).display !== 'none');
     const found = shown.filter((o) => oneLine(o.label) === text);
     if (!found.length) throw new Error(`element ${n} has no option ${quote(text)}, it has: ${cut(shown.map((o) => quote(oneLine(o.label))).join(', '), 2000)}`);
-    if (found.length > 1) throw new Error(`element ${n} has ${found.length} options ${quote(text)}, sb cannot tell them apart`);
+    if (found.length > 1) throw new Error(`element ${n} has ${found.length} options ${quote(text)}, nodgate cannot tell them apart`);
     if (found[0].matches(':disabled')) throw new Error(`option ${quote(text)} of element ${n} is disabled`);
     return found[0];
   }
@@ -494,18 +494,18 @@ export function install() {
     return isPassword(el) ? null : valueOf(el);
   }
 
-  /** What a field holds after sb set it; null if the page replaced the field. */
+  /** What a field holds after nodgate set it; null if the page replaced the field. */
   const held = (n) => (refs.get(n).el.isConnected ? valueAt(n) : null);
 
   const labelAt = (n) => labelOf(get(n));
   const fieldLabel = (n) => labelOf(field(n));
 
-  /** After sb open: old numbers must not work, even if the document stayed. */
+  /** After nodgate open: old numbers must not work, even if the document stayed. */
   function opened() {
     refs = new Map();
     return info();
   }
 
-  globalThis.sb = { read, info, opened, labelAt, point, mark, approval, aim, fieldLabel, focus, typing, toEnd, afterKey, typeDate,
+  globalThis.nodgate = { read, info, opened, labelAt, point, mark, approval, aim, fieldLabel, focus, typing, toEnd, afterKey, typeDate,
     option, choose, fileInput, valueAt, held, release: () => release() };
 }

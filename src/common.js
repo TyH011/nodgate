@@ -11,7 +11,7 @@ export const SITES = {
   instagram: 'https://www.instagram.com',
 };
 
-/** The keys of sb press, as CDP wants them. */
+/** The keys of nodgate press, as CDP wants them. */
 export const KEYS = {
   Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
   Escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
@@ -26,31 +26,31 @@ export const clean = (s) => s.replace(/\t/g, ' ')
   .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d|\u200d(?!\p{Extended_Pictographic})/gu, '');
 
 export function paths() {
-  const dir = resolve(process.env.SB_HOME
-    || join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'social-browser'));
+  const dir = resolve(process.env.NODGATE_HOME
+    || join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'nodgate'));
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const home = realpathSync(dir);
-  const sock = join(home, 'sb.sock');
+  const sock = join(home, 'nodgate.sock');
   if (Buffer.byteLength(sock) > 107) throw new Error(`data dir path is too long for a Unix socket: ${home}`);
   return { home, sock, profile: join(home, 'profile'), log: join(home, 'daemon.log'), shots: join(home, 'shots'),
     allowed: join(home, 'allowed.json'), actions: join(home, 'log.jsonl'), watched: join(home, 'watched') };
 }
 
 export function findChrome() {
-  if (process.env.SB_CHROME) return process.env.SB_CHROME;
+  if (process.env.NODGATE_CHROME) return process.env.NODGATE_CHROME;
   for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
     for (const dir of (process.env.PATH || '').split(delimiter)) {
       const file = join(dir, name);
       try { accessSync(file, constants.X_OK); return file; } catch {}
     }
   }
-  throw new Error('Google Chrome not found, install it or set SB_CHROME');
+  throw new Error('Google Chrome not found, install it or set NODGATE_CHROME');
 }
 
 export function chromeArgs(profile, ...rest) {
   return [`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-    ...(process.env.SB_HEADLESS === '1' ? ['--headless=new'] : []), ...rest];
+    ...(process.env.NODGATE_HEADLESS === '1' ? ['--headless=new'] : []), ...rest];
 }
 
 /** Polls until fn() is truthy; returns false if that takes longer than ms. */
@@ -78,8 +78,8 @@ export async function claimProfile({ home, profile }) {
   const lock = net.createServer((s) => s.destroy());
   await new Promise((ok, fail) => {
     lock.once('error', (e) => fail(e.code === 'EADDRINUSE'
-      ? new Error('the profile is in use: sb is already running, or an sb login window is open') : e));
-    lock.listen(`\0social-browser-${process.getuid()}-${id}`, ok);
+      ? new Error('the profile is in use: nodgate is already running, or an nodgate login window is open') : e));
+    lock.listen(`\0nodgate-${process.getuid()}-${id}`, ok);
   });
   // We hold the lock, so a Chrome with our pipe flag lost its daemon. It quits by itself; help if it does not.
   for (const signal of [null, 'SIGTERM', 'SIGKILL']) {

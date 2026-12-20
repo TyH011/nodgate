@@ -80,7 +80,7 @@ const clicks = () => web.log.filter((l) => l.ev === 'click').map((l) => l.id);
 test('a button is not clicked before the user allows it, and "once" means once', async () => {
   const { n } = pick(await read(), 'Publish');
   for (let i = 1; i <= 2; i++) {
-    const run = box.sb(['click', n]);
+    const run = box.nodgate(['click', n]);
     const w = await asked();
     const text = await evaluate(w, 'document.body.innerText');
     assert.match(text, /site\.test/);
@@ -95,7 +95,7 @@ test('a button is not clicked before the user allows it, and "once" means once',
 
 test('the box in the window is around the button, also in a frame on a scrolled page', async () => {
   for (const [page, name] of [['/', 'Publish'], ['/deep', 'Deep']]) {
-    const run = box.sb(['click', pick(await read(page), name).n]);
+    const run = box.nodgate(['click', pick(await read(page), name).n]);
     const w = await asked();
     const marked = await evaluate(w, `(() => { const i = document.images[0].getBoundingClientRect();
       const b = document.querySelector('#box').getBoundingClientRect();
@@ -115,7 +115,7 @@ test('the box in the window is around the button, also in a frame on a scrolled 
 test('"do not allow" and closing the window both stop the click', async () => {
   const { n } = pick(await read(), 'Publish');
   for (const no of [(w) => answer(w, 'Do not allow'), (w) => fetch(`http://127.0.0.1:${port()}/json/close/${w.id}`)]) {
-    const run = box.sb(['click', n]);
+    const run = box.nodgate(['click', n]);
     await no(await asked());
     assertRefused(await run, /the user did not allow it/);
     await noWindow();
@@ -125,7 +125,7 @@ test('"do not allow" and closing the window both stop the click', async () => {
 
 test('"always" is remembered for that button only, also after a restart', async () => {
   let out = await read();
-  const run = box.sb(['click', pick(out, 'Next').n]);
+  const run = box.nodgate(['click', pick(out, 'Next').n]);
   await answer(await asked(), 'Always allow on this site');
   assert.equal((await run).code, 0);
   await box.ok(['stop']);
@@ -133,7 +133,7 @@ test('"always" is remembered for that button only, also after a restart', async 
   out = await read();
   await box.ok(['click', pick(out, 'Next').n]);
   await waitFor('both clicks', () => clicks().length === 2);
-  const other = box.sb(['click', pick(out, 'Publish').n]);
+  const other = box.nodgate(['click', pick(out, 'Publish').n]);
   await answer(await asked(), 'Do not allow');
   assertRefused(await other, /did not allow/);
   assert.deepEqual(clicks(), ['Next', 'Next']);
@@ -142,7 +142,7 @@ test('"always" is remembered for that button only, also after a restart', async 
 test('text fields and links to another page need no approval, links that only run code do', async () => {
   const out = await read();
   await box.ok(['click', pick(out, 'Title').n]);
-  const fake = box.sb(['click', pick(out, 'Fake link').n]);
+  const fake = box.nodgate(['click', pick(out, 'Fake link').n]);
   await answer(await asked(), 'Do not allow');
   assertRefused(await fake, /did not allow/);
   assert.match((await box.ok(['click', pick(out, 'Other page').n])).out, /clicked/);
@@ -151,7 +151,7 @@ test('text fields and links to another page need no approval, links that only ru
 });
 
 test('a button without a name cannot be allowed for ever', async () => {
-  const run = box.sb(['click', pick(await read(), '').n]);
+  const run = box.nodgate(['click', pick(await read(), '').n]);
   const w = await asked();
   assert.equal(await evaluate(w, `[...document.querySelectorAll('button')].map((b) => b.textContent).join()`), 'Do not allow,Allow once');
   await answer(w, 'Do not allow');
@@ -159,7 +159,7 @@ test('a button without a name cannot be allowed for ever', async () => {
 });
 
 test('a button that changed while the user was deciding is not clicked', async () => {
-  const run = box.sb(['click', pick(await read('/swap'), 'Save').n]);
+  const run = box.nodgate(['click', pick(await read('/swap'), 'Save').n]);
   const w = await asked();
   await waitFor('the swap', async () => {
     const tabs = await (await fetch(`http://127.0.0.1:${port()}/json`)).json();
@@ -174,7 +174,7 @@ test('a button that changed while the user was deciding is not clicked', async (
 
 test('a page cannot put markup into the approval window', async () => {
   const { n } = /\[(?<n>\d+)\] button "<img/.exec(await read('/markup')).groups;
-  const run = box.sb(['click', n]);
+  const run = box.nodgate(['click', n]);
   const w = await asked();
   assert.equal(await evaluate(w, 'document.images.length'), 1); // only the screenshot
   await answer(w, 'Do not allow');
@@ -183,7 +183,7 @@ test('a page cannot put markup into the approval window', async () => {
 
 test('when the caller is gone the window closes and nothing is clicked', async () => {
   const { n } = pick(await read(), 'Publish');
-  const run = box.sb(['click', n], { timeout: 4000 });
+  const run = box.nodgate(['click', n], { timeout: 4000 });
   run.catch(() => {});
   await asked();
   await assert.rejects(run, /did not finish/);
@@ -209,7 +209,7 @@ test('press Enter and choose ask with their exact label, "no" stops them, "once"
   ]) {
     for (const [reply, approval] of [['Do not allow', 'no'], ['Allow once', 'once'], ['Do not allow', 'no']]) {
       const before = seen(ev).length;
-      const run = box.sb(args);
+      const run = box.nodgate(args);
       const w = await asked();
       const text = await evaluate(w, 'document.body.innerText');
       assert.ok(text.includes(label), text);
@@ -243,7 +243,7 @@ test('"always" for Enter or an option covers nothing else', async () => {
   const message = pick(out, 'Message', 'textbox').n;
   const privacy = pick(out, 'Privacy').n;
   for (const args of [['press', message, 'Enter'], ['choose', privacy, 'Public']]) {
-    const run = box.sb(args);
+    const run = box.nodgate(args);
     await answer(await asked(), 'Always allow on this site');
     assert.equal((await run).code, 0);
     await noWindow();
@@ -253,7 +253,7 @@ test('"always" for Enter or an option covers nothing else', async () => {
   }
   const before = web.log.length;
   for (const args of [['choose', privacy, 'Private'], ['press', pick(out, 'Comment').n, 'Enter'], ['click', pick(out, 'Message', 'button').n]]) {
-    const run = box.sb(args);
+    const run = box.nodgate(args);
     await answer(await asked(), 'Do not allow');
     assertRefused(await run, /did not allow/);
     await noWindow();
@@ -275,7 +275,7 @@ test('an option, select or field that changed while the user was deciding is not
   ]) {
     const out = await read('/form');
     web.log.length = 0;
-    const run = box.sb([what[0], elements(out).find((e) => e.name === what[1] && e.role !== 'button').n, what[2]]);
+    const run = box.nodgate([what[0], elements(out).find((e) => e.name === what[1] && e.role !== 'button').n, what[2]]);
     const w = await asked();
     await inPage('Form', `${change}; 1`);
     await answer(w, 'Allow once');
@@ -292,7 +292,7 @@ test('an option, select or field that changed while the user was deciding is not
 });
 
 test('when the caller is gone, Enter is not pressed', async () => {
-  const run = box.sb(['press', pick(await read('/form'), 'Message', 'textbox').n, 'Enter'], { timeout: 4000 });
+  const run = box.nodgate(['press', pick(await read('/form'), 'Message', 'textbox').n, 'Enter'], { timeout: 4000 });
   run.catch(() => {});
   await asked();
   await assert.rejects(run, /did not finish/);
@@ -306,7 +306,7 @@ test('when the caller is gone, Enter is not pressed', async () => {
 test('closing the window stops Enter and choose, and is logged as "no"', async () => {
   const out = await read('/form');
   for (const args of [['press', pick(out, 'Message', 'textbox').n, 'Enter'], ['choose', pick(out, 'Privacy').n, 'Public']]) {
-    const run = box.sb(args);
+    const run = box.nodgate(args);
     await fetch(`http://127.0.0.1:${port()}/json/close/${(await asked()).id}`);
     assertRefused(await run, /did not allow/);
     await noWindow();
@@ -317,12 +317,12 @@ test('closing the window stops Enter and choose, and is logged as "no"', async (
   assert.deepEqual(web.log, []);
 });
 
-// A headless page never loses the focus, so only a visible Chrome can fail here: set SB_HEADLESS to '0' in test/helpers.
+// A headless page never loses the focus, so only a visible Chrome can fail here: set NODGATE_HEADLESS to '0' in test/helpers.
 test('a list of suggestions stays open while the user decides', async () => {
   const { n } = pick(await read('/hashtags'), '');
   await box.ok(['type', '--add', n, '#ai']);
   await box.ok(['wait', '| #ai', '5']);
-  const run = box.sb(['press', n, 'Enter']);
+  const run = box.nodgate(['press', n, 'Enter']);
   await answer(await asked(), 'Allow once');
   assert.equal((await run).code, 0);
   const enter = await web.logged('Enter', (l) => l.ev === 'enter');

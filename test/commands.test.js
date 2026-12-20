@@ -202,18 +202,18 @@ test('open refuses every scheme but http and https, and stays where it was', asy
   await open('/plain');
   for (const url of ['file:///etc/passwd', 'FILE:///etc/passwd', 'javascript:alert(1)', ' javascript:alert(1)', 'chrome://version',
     'data:text/html,hi', 'about:blank', `view-source:${web.url}/plain`, 'ftp://127.0.0.1/', 'no-such-site']) {
-    const r = await box.sb(['open', url]);
+    const r = await box.nodgate(['open', url]);
     assert.ok(r.code === 1 || r.code === 2, `${url} gave exit ${r.code}`);
-    assert.match(r.err, /^sb: /);
+    assert.match(r.err, /^nodgate: /);
   }
   assert.ok((await read()).includes(`${web.url}/plain`));
 });
 
 test('wrong arguments exit 2', async () => {
   for (const args of [['open'], ['click'], ['click', 'abc'], ['type'], ['type', '1'], ['upload'], ['upload', '1']]) {
-    const r = await box.sb(args);
-    assert.equal(r.code, 2, `sb ${args.join(' ')} gave exit ${r.code}: ${r.err}`);
-    assert.match(r.err, /^sb: /);
+    const r = await box.nodgate(args);
+    assert.equal(r.code, 2, `nodgate ${args.join(' ')} gave exit ${r.code}: ${r.err}`);
+    assert.match(r.err, /^nodgate: /);
   }
 });
 
@@ -248,7 +248,7 @@ test('read never prints a password value', async () => {
 });
 
 test('read strips control characters, and page content cannot forge an element line', async () => {
-  // box.sb() itself rejects any control character in the output
+  // box.nodgate() itself rejects any control character in the output
   const out = await visit('/read');
   assert.match(out, /before.*after/);
   assert.match(out, /Evil value/);
@@ -299,7 +299,7 @@ test('a password field stays secret after a "show password" button', async () =>
   for (let i = 0; i < 2; i++) {
     const after = await read();
     assert.ok(!after.includes(SECRET));
-    assertRefused(await box.sb(['type', pick(after, 'Secret').n, 'new-value']), /password/i);
+    assertRefused(await box.nodgate(['type', pick(after, 'Secret').n, 'new-value']), /password/i);
   }
   assert.deepEqual(web.log, [{ ev: 'shown' }]);
 });
@@ -341,21 +341,21 @@ test('click on a link goes to its page', async () => {
 
 test('click never lands on an element that covers the target', async () => {
   const out = await visit('/covered');
-  assertError(await box.sb(['click', pick(out, 'Under').n]));
+  assertError(await box.nodgate(['click', pick(out, 'Under').n]));
   await read();
   assert.deepEqual(clicks(), []);
 });
 
 test('click reports a covering element, whatever its name is', async () => {
   const out = await visit('/menu');
-  assertRefused(await box.sb(['click', pick(out, 'Under').n]), /cover/i);
+  assertRefused(await box.nodgate(['click', pick(out, 'Under').n]), /cover/i);
   await read();
   assert.deepEqual(web.log, []);
 });
 
 test('click does not press a button that appears over the target on hover', async () => {
   const out = await visit('/hover');
-  assertRefused(await box.sb(['click', pick(out, 'Cancel').n]));
+  assertRefused(await box.nodgate(['click', pick(out, 'Cancel').n]));
   await web.logged('mouse over Cancel', (l) => l.ev === 'entered');
   await read();
   assert.deepEqual(web.log.filter((l) => l.ev !== 'entered'), []);
@@ -372,7 +372,7 @@ test('click works on a button that only moves or grows a little on hover', async
 
 test('click says so when the page removes the target on mousedown, and nothing else is clicked', async () => {
   const out = await visit('/vanish');
-  assertRefused(await box.sb(['click', pick(out, 'Vanishes').n]), /got the mouse press but not the full click/);
+  assertRefused(await box.nodgate(['click', pick(out, 'Vanishes').n]), /got the mouse press but not the full click/);
   await web.logged('press', (l) => l.ev === 'pressed');
   await read();
   assert.deepEqual(web.log, [{ ev: 'pressed' }]);
@@ -381,7 +381,7 @@ test('click says so when the page removes the target on mousedown, and nothing e
 test('click refuses scaled iframes and still works in a plain one', async () => {
   const out = await visit('/frames');
   for (const name of ['Scaled', 'Scaled parent', 'Scale property', 'Nested']) {
-    assertRefused(await box.sb(['click', pick(out, name).n]), /scaled|transformed/i); // not a lucky "covered"
+    assertRefused(await box.nodgate(['click', pick(out, name).n]), /scaled|transformed/i); // not a lucky "covered"
   }
   await read();
   assert.deepEqual(web.log, []);
@@ -392,7 +392,7 @@ test('click refuses scaled iframes and still works in a plain one', async () => 
 
 test('click refuses a select', async () => {
   const out = await visit('/select');
-  assertRefused(await box.sb(['click', pick(out, 'Privacy').n]));
+  assertRefused(await box.nodgate(['click', pick(out, 'Privacy').n]));
   await read();
   assert.deepEqual(web.log, []);
 });
@@ -412,7 +412,7 @@ test('click reports a new tab and its URL, and stays on the current tab', async 
 test('type does not write into another field that takes the focus', async () => {
   for (const [name, id] of [['Now', 'now'], ['Later', 'later']]) {
     const out = await visit('/focus');
-    assertRefused(await box.sb(['type', pick(out, name).n, 'stray text']));
+    assertRefused(await box.nodgate(['type', pick(out, name).n, 'stray text']));
     await web.logged('control: the field was focused', (l) => l.ev === 'focus' && l.id === id);
     assert.match(pick(await read(), 'Other').rest, /keep me/);
     assert.deepEqual(web.log.filter((l) => l.ev === 'input' && l.id === 'other'), []);
@@ -422,7 +422,7 @@ test('type does not write into another field that takes the focus', async () => 
 for (const name of ['Keys', 'Eager', 'Picky', 'Picky editor']) {
   test(`type does not write into another field when its own key or beforeinput handler moves the focus: ${name}`, async () => {
     const out = await visit('/beforeinput');
-    const r = await box.sb(['type', pick(out, name).n, 'stray text']);
+    const r = await box.nodgate(['type', pick(out, name).n, 'stray text']);
     await web.logged('control: the focus was moved', (l) => l.ev === 'stolen');
     assert.match(pick(await read(), 'Other').rest, /"keep me"/);
     assert.deepEqual(web.log.filter((l) => l.ev === 'other-changed'), []);
@@ -432,7 +432,7 @@ for (const name of ['Keys', 'Eager', 'Picky', 'Picky editor']) {
 
 test('type gives no text to a field that becomes a password field on focus', async () => {
   const out = await visit('/focus');
-  assertRefused(await box.sb(['type', pick(out, 'Turns').n, 'stray text']), /password/i);
+  assertRefused(await box.nodgate(['type', pick(out, 'Turns').n, 'stray text']), /password/i);
   await web.logged('control: the field was focused', (l) => l.ev === 'focus' && l.id === 'turns');
   await read();
   assert.deepEqual(web.log.filter((l) => l.ev === 'input'), []);
@@ -470,10 +470,10 @@ test('type: line breaks in a textarea, and an empty text clears', async () => {
 
 test('type refuses password fields and things that are not fields', async () => {
   const out = await visit('/type');
-  const r = await box.sb(['type', pick(out, 'Pass').n, 'new-password']);
+  const r = await box.nodgate(['type', pick(out, 'Pass').n, 'new-password']);
   assertError(r, /password/i);
   assert.ok(!r.err.includes('new-password'));
-  assertError(await box.sb(['type', pick(out, 'Not a field').n, 'x']));
+  assertError(await box.nodgate(['type', pick(out, 'Not a field').n, 'x']));
   await read();
   assert.deepEqual(web.log, []);
 });
@@ -494,10 +494,10 @@ test('upload refuses a missing file, a directory, a device and a wrong element',
   const { n } = pick(out, 'Video');
   const file = path.join(box.work, 'small.txt');
   fs.writeFileSync(file, 'x');
-  assertError(await box.sb(['upload', n, path.join(box.work, 'missing.mp4')]));
-  assertError(await box.sb(['upload', n, box.work]));
-  assertError(await box.sb(['upload', n, '/dev/null']));
-  assertError(await box.sb(['upload', pick(out, 'Not a file input').n, file]));
+  assertError(await box.nodgate(['upload', n, path.join(box.work, 'missing.mp4')]));
+  assertError(await box.nodgate(['upload', n, box.work]));
+  assertError(await box.nodgate(['upload', n, '/dev/null']));
+  assertError(await box.nodgate(['upload', pick(out, 'Not a file input').n, file]));
   await read();
   assert.deepEqual(web.log, []);
 });
@@ -533,7 +533,7 @@ test('read --buttons leaves out the page text, other flags are refused', async (
   const { out } = await box.ok(['read', '--buttons']);
   assert.deepEqual(elements(out).map((e) => e.name), ['First', 'Second', 'Menu']);
   assert.doesNotMatch(out, /^\|/m);
-  assert.equal((await box.sb(['read', '--all'])).code, 2);
+  assert.equal((await box.nodgate(['read', '--all'])).code, 2);
 });
 
 test('numbers are stale after open, even on the same page', async () => {
@@ -543,7 +543,7 @@ test('numbers are stale after open, even on the same page', async () => {
     const out = await visit('/stale');
     await open(next);
     for (const args of [['click', pick(out, 'C').n], ['type', pick(out, 'Field').n, 'x'], ['upload', pick(out, 'File').n, file]]) {
-      assertStale(await box.sb(args), args[1]);
+      assertStale(await box.nodgate(args), args[1]);
     }
     await read();
     assert.deepEqual(web.log, []);
@@ -555,7 +555,7 @@ test('numbers are stale after the page itself navigates', async () => {
   await box.ok(['click', pick(out, 'Leave').n]);
   await web.logged('next page', (l) => l.ev === 'landed');
   const { n } = pick(out, 'C');
-  assertStale(await box.sb(['click', n]), n);
+  assertStale(await box.nodgate(['click', n]), n);
 });
 
 test('a removed or replaced element is stale, the others still work', async () => {
@@ -564,7 +564,7 @@ test('a removed or replaced element is stale, the others still work', async () =
     await box.ok(['click', pick(out, how).n]);
     await web.logged(ev, (l) => l.ev === ev);
     const { n } = pick(out, target);
-    assertStale(await box.sb(['click', n]), n);
+    assertStale(await box.nodgate(['click', n]), n);
   }
   await box.ok(['click', pick(out, 'C').n]);
   await web.logged('click on C', (l) => l.id === 'C');
@@ -577,7 +577,7 @@ test('a changed name or role makes a number stale', async () => {
     await box.ok(['click', pick(out, how).n]);
     await web.logged(ev, (l) => l.ev === ev);
     const { n } = pick(out, target);
-    assertStale(await box.sb(['click', n]), n);
+    assertStale(await box.nodgate(['click', n]), n);
   }
   await read();
   assert.deepEqual(clicks(), []);
@@ -589,7 +589,7 @@ test('any URL change makes numbers stale, even when the page keeps its elements'
     await box.ok(['click', pick(out, how).n]);
     await web.logged(how, (l) => l.ev === how);
     const { n } = pick(out, 'Steady');
-    assertStale(await box.sb(['click', n]), n);
+    assertStale(await box.nodgate(['click', n]), n);
     const again = await read();
     assert.ok(again.split('\n').includes(`url: ${web.url}${url}`), again);
     assert.deepEqual(clicks(), []);
@@ -603,13 +603,13 @@ test('a link that now goes elsewhere is stale', async () => {
   await box.ok(['click', pick(out, 'Retarget').n]);
   await web.logged('new link target', (l) => l.ev === 'retargeted');
   const { n } = pick(out, 'Offer');
-  assertStale(await box.sb(['click', n]), n);
+  assertStale(await box.nodgate(['click', n]), n);
   assert.ok((await read()).includes(`url: ${web.url}/changes`));
 });
 
 test('a number that was never given out fails', async () => {
   await visit('/stale');
-  assertError(await box.sb(['click', '9999']));
+  assertError(await box.nodgate(['click', '9999']));
 });
 
 test('alert and confirm are dismissed and reported', async () => {
@@ -636,7 +636,7 @@ test('a click does not leave a page that asks first, but open does', async () =>
   const out = await visit('/guarded');
   await box.ok(['click', pick(out, 'Arm').n]); // Chrome only asks after a real click on the page
   await web.logged('page armed', (l) => l.ev === 'armed');
-  const r = await box.sb(['click', pick(out, 'Go').n]); // the spec does not fix the exit code
+  const r = await box.nodgate(['click', pick(out, 'Go').n]); // the spec does not fix the exit code
   const next = await box.ok(['read']);
   assert.match(r.out + r.err + next.out + next.err, /beforeunload|leav/i);
   assert.ok(next.out.split('\n').includes(`url: ${web.url}/guarded`), next.out);
@@ -675,11 +675,11 @@ test('shot writes a valid PNG and prints its absolute path', async () => {
   const given = (await box.ok(['shot', 'my shot.png'])).out.trim();
   assert.equal(given, path.join(box.work, 'my shot.png'));
   checkPng(given);
-  assertError(await box.sb(['shot', path.join(box.work, 'no-such-dir', 'x.png')]));
+  assertError(await box.nodgate(['shot', path.join(box.work, 'no-such-dir', 'x.png')]));
 });
 
 test('a server that never answers does not hang open, and the daemon goes on', async () => {
-  const r = await box.sb(['open', `${web.url}/hang`], { timeout: 120_000 });
+  const r = await box.nodgate(['open', `${web.url}/hang`], { timeout: 120_000 });
   assertError(r);
   assert.match((await open('/plain')).out, /Plain Page/);
 });

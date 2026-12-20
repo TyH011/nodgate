@@ -62,7 +62,7 @@ const pages = {
     <form id="danger"><input id="other" aria-label="Other" value="keep me"></form>
     <script>
       function steal(by) { log({ ev: 'stolen', by }); other.focus(); }
-      function stealIntoForeignFrame() { // sb cannot watch the events in a frame from another site
+      function stealIntoForeignFrame() { // nodgate cannot watch the events in a frame from another site
         document.querySelector('#foreign').contentWindow.focus();
         log({ ev: 'stolen', by: 'elsewhere' });
       }
@@ -162,13 +162,13 @@ test('type: --add counts only as the first argument, and the text may start with
   await box.ok(['type', '--add', n, '--add']);
   await value('Input', '--add--add');
   for (const args of [['--add'], ['--add', n], ['--add', 'abc', 'x']]) {
-    assert.equal((await box.sb(['type', ...args])).code, 2, args.join(' '));
+    assert.equal((await box.nodgate(['type', ...args])).code, 2, args.join(' '));
   }
   await value('Input', '--add--add');
 });
 
 test('type --add with an empty text does not clear the field', async () => {
-  await box.sb(['type', '--add', pick(await visit('/fields'), 'Input').n, '']); // the spec does not fix the exit code
+  await box.nodgate(['type', '--add', pick(await visit('/fields'), 'Input').n, '']); // the spec does not fix the exit code
   await value('Input', 'old value');
 });
 
@@ -230,7 +230,7 @@ test('type, ArrowDown and Enter pick from a suggestion list', async () => {
 test('press: wrong arguments exit 2 and press nothing', async () => {
   const { n } = pick(await visit('/fields'), 'Input');
   for (const args of [[], [n], ['abc', 'Enter'], [n, ''], ...['enter', 'ENTER', 'Return', 'Tab', 'Delete', 'a', 'Control+Enter', '\r', 'constructor'].map((k) => [n, k])]) {
-    const r = await box.sb(['press', ...args]);
+    const r = await box.nodgate(['press', ...args]);
     assert.equal(r.code, 2, `press ${JSON.stringify(args)} gave exit ${r.code}: ${r.err}`);
   }
   await read();
@@ -242,13 +242,13 @@ test('press: wrong arguments exit 2 and press nothing', async () => {
 test('type --add and press refuse password fields and things that are not fields', async () => {
   const out = await visit('/fields');
   for (const args of [['type', '--add', pick(out, 'Pass').n, 'added-text'], ['press', pick(out, 'Pass').n, 'Enter']]) {
-    const r = await box.sb(args);
+    const r = await box.nodgate(args);
     assertRefused(r, /password/i);
     assert.ok(!r.err.includes('added-text'));
   }
   for (const name of ['Button', 'Check', 'Framed select']) {
-    assertRefused(await box.sb(['press', pick(out, name).n, 'Enter']));
-    assertRefused(await box.sb(['type', '--add', pick(out, name).n, 'x']));
+    assertRefused(await box.nodgate(['press', pick(out, name).n, 'Enter']));
+    assertRefused(await box.nodgate(['type', '--add', pick(out, name).n, 'x']));
   }
   await read();
   assert.deepEqual(web.log, []);
@@ -259,13 +259,13 @@ test('a revealed password field stays refused, and a field that becomes one on f
   await box.ok(['click', pick(out, 'Show').n]);
   await web.logged('password shown', (l) => l.ev === 'shown');
   out = await read();
-  assertRefused(await box.sb(['press', pick(out, 'Secret').n, 'Enter']), /password/i);
-  assertRefused(await box.sb(['type', '--add', pick(out, 'Secret').n, 'x']), /password/i);
+  assertRefused(await box.nodgate(['press', pick(out, 'Secret').n, 'Enter']), /password/i);
+  assertRefused(await box.nodgate(['type', '--add', pick(out, 'Secret').n, 'x']), /password/i);
   await read();
   assert.deepEqual(web.log, [{ ev: 'shown' }]);
   for (const args of [['press', 'N', 'Enter'], ['type', '--add', 'N', 'x']]) {
     out = await visit('/tricks');
-    assertRefused(await box.sb(args.map((a) => (a === 'N' ? pick(out, 'Turns').n : a))), /password/i);
+    assertRefused(await box.nodgate(args.map((a) => (a === 'N' ? pick(out, 'Turns').n : a))), /password/i);
     await web.logged('control: the field turned', (l) => l.ev === 'turned');
     await read();
     assert.deepEqual([...events('key'), ...events('input')], []);
@@ -279,7 +279,7 @@ test('control: Enter in Other does submit its form', async () => {
 
 for (const name of ['Now', 'Later', 'Keys', 'Editor', 'Elsewhere']) {
   test(`press Enter does not submit another form when the page moves the focus: ${name}`, async () => {
-    const r = await box.sb(['press', pick(await visit('/tricks'), name).n, 'Enter']);
+    const r = await box.nodgate(['press', pick(await visit('/tricks'), name).n, 'Enter']);
     await web.logged('control: the focus was moved', (l) => l.ev === 'stolen');
     await value('Other', 'keep me');
     assert.deepEqual(web.log.filter((l) => l.ev === 'submit' || l.id === 'other'), []);
@@ -289,7 +289,7 @@ for (const name of ['Now', 'Later', 'Keys', 'Editor', 'Elsewhere']) {
 
 for (const name of ['Now', 'Later', 'Eager']) {
   test(`type --add does not write into another field when the page moves the focus: ${name}`, async () => {
-    const r = await box.sb(['type', '--add', pick(await visit('/tricks'), name).n, 'stray']);
+    const r = await box.nodgate(['type', '--add', pick(await visit('/tricks'), name).n, 'stray']);
     await web.logged('control: the focus was moved', (l) => l.ev === 'stolen');
     await value('Other', 'keep me');
     assert.deepEqual(web.log.filter((l) => l.id === 'other'), []);
@@ -301,7 +301,7 @@ test('old numbers are stale for type --add, press, choose and date fields', asyn
   const all = (out) => [['type', '--add', pick(out, 'Field').n, 'x'], ['press', pick(out, 'Field').n, 'Enter'],
     ['choose', pick(out, 'Sel').n, 'Private'], ['type', pick(out, 'Day').n, '2026-12-31']];
   const stale = async (out) => {
-    for (const args of all(out)) assertStale(await box.sb(args), args.find((a) => /^\d+$/.test(a)));
+    for (const args of all(out)) assertStale(await box.nodgate(args), args.find((a) => /^\d+$/.test(a)));
     await read();
     for (const ev of ['key', 'input', 'change', 'submit']) assert.deepEqual(events(ev), []);
   };
@@ -337,11 +337,11 @@ test('choose works in a frame', async () => {
 test('choose refuses a wrong, partial, doubled or disabled option and changes nothing', async () => {
   const { n } = pick(await visit('/choose'), 'Privacy');
   for (const option of ['private', 'Priv', 'Private!', 'p', '', 'Twice', 'Locked', 'Grouped off', 'On']) {
-    const r = await box.sb(['choose', n, option]);
+    const r = await box.nodgate(['choose', n, option]);
     if (option === '') assert.notEqual(r.code, 0);
     else assertRefused(r);
   }
-  assertRefused(await box.sb(['choose', n, 'Nope']), /Public.*Private.*Only me/);
+  assertRefused(await box.nodgate(['choose', n, 'Nope']), /Public.*Private.*Only me/);
   await read();
   assert.deepEqual([...events('input'), ...events('change')], []);
 });
@@ -349,29 +349,29 @@ test('choose refuses a wrong, partial, doubled or disabled option and changes no
 test('choose refuses disabled and multiple selects and things that are not a select', async () => {
   const out = await visit('/choose');
   for (const name of ['Off select', 'Off by fieldset', 'Multi', 'Fake select', 'Text', 'Private']) {
-    assertRefused(await box.sb(['choose', pick(out, name).n, 'Private']));
+    assertRefused(await box.nodgate(['choose', pick(out, name).n, 'Private']));
   }
   await read();
   assert.deepEqual([...events('input'), ...events('change')], []);
-  for (const args of [[], ['1'], ['abc', 'Private']]) assert.equal((await box.sb(['choose', ...args])).code, 2);
+  for (const args of [[], ['1'], ['abc', 'Private']]) assert.equal((await box.nodgate(['choose', ...args])).code, 2);
 });
 
 test('choose: the list of options in the error is cut, on one line, without control characters', async () => {
   const out = await visit('/choose');
-  const long = await box.sb(['choose', pick(out, 'Long').n, 'Nope']);
+  const long = await box.nodgate(['choose', pick(out, 'Long').n, 'Nope']);
   assertRefused(long, /option number 0/);
   assert.ok(long.err.length < 5000, `${long.err.length} characters`);
-  assertRefused(await box.sb(['choose', pick(out, 'Evil').n, 'Nope']), /red/);
+  assertRefused(await box.nodgate(['choose', pick(out, 'Evil').n, 'Nope']), /red/);
 });
 
 test('choose says so when the page puts the old option back', async () => {
-  const r = await box.sb(['choose', pick(await visit('/choose'), 'Reverts').n, 'Private']);
+  const r = await box.nodgate(['choose', pick(await visit('/choose'), 'Reverts').n, 'Private']);
   await web.logged('control: the page reverted', (l) => l.ev === 'reverted');
   assertRefused(r);
 });
 
 test('choose does not pick an option that the page renames when the select gets the focus', async () => {
-  const r = await box.sb(['choose', pick(await visit('/choose'), 'Moving').n, 'Private']);
+  const r = await box.nodgate(['choose', pick(await visit('/choose'), 'Moving').n, 'Private']);
   const out = await read();
   // Never focusing the select is fine too: then the option is still Private.
   if (events('swapped').length) {
@@ -407,7 +407,7 @@ test('a value a date or time field does not take is an error that names the form
   };
   for (const [name, [format, ...values]] of Object.entries(bad)) {
     for (const v of values) {
-      const r = await box.sb(['type', pick(out, name).n, v]);
+      const r = await box.nodgate(['type', pick(out, name).n, v]);
       assertRefused(r);
       assert.match(r.err.replace(v, ''), format, `${name} ${v}`);
     }
@@ -417,9 +417,9 @@ test('a value a date or time field does not take is an error that names the form
 
 test('type --add, and a disabled or read-only date field, are refused', async () => {
   const out = await visit('/dates');
-  assertRefused(await box.sb(['type', '--add', pick(out, 'Date').n, '2026-12-31']));
+  assertRefused(await box.nodgate(['type', '--add', pick(out, 'Date').n, '2026-12-31']));
   for (const name of ['Locked date', 'Readonly date']) {
-    assertRefused(await box.sb(['type', pick(out, name).n, '2026-12-31']));
+    assertRefused(await box.nodgate(['type', pick(out, name).n, '2026-12-31']));
     await value(name, '2026-01-02');
   }
   await value('Date', '2026-01-02');
@@ -429,7 +429,7 @@ test('type --add, and a disabled or read-only date field, are refused', async ()
 test('press refuses date and time fields', async () => {
   const out = await visit('/dates');
   for (const [name] of DATES) {
-    for (const key of ['ArrowUp', 'Enter']) assertRefused(await box.sb(['press', pick(out, name).n, key]));
+    for (const key of ['ArrowUp', 'Enter']) assertRefused(await box.nodgate(['press', pick(out, name).n, key]));
   }
   assert.equal(await read(), out);
   assert.deepEqual(web.log, []);

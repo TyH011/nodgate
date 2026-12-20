@@ -1,4 +1,4 @@
-// sb watch, with the real yt-dlp and ffmpeg on a local video.
+// nodgate watch, with the real yt-dlp and ffmpeg on a local video.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -24,11 +24,11 @@ test('watch saves the video and sheets of its frames', { skip: missing && `${mis
     assert.ok(fs.statSync(video).size > 0);
     const sheets = fs.readdirSync(path.dirname(video)).filter((f) => /^frames-\d+\.jpg$/.test(f));
     assert.equal(sheets.length, 2); // 12 frames, 10 on a sheet
-    assertError(await box.sb(['watch', `${web.url}/nothing.mp4`]), /yt-dlp failed/);
+    assertError(await box.nodgate(['watch', `${web.url}/nothing.mp4`]), /yt-dlp failed/);
   } finally { web.close(); }
 });
 
 test('watch refuses anything but http(s), and says which tool is missing', async () => {
-  assertError(await box.sb(['watch', 'file:///etc/passwd']), /not an http/);
-  assertError(await box.sb(['watch', 'http://127.0.0.1:9/'], { env: { PATH: box.work } }), /yt-dlp not found/);
+  assertError(await box.nodgate(['watch', 'file:///etc/passwd']), /not an http/);
+  assertError(await box.nodgate(['watch', 'http://127.0.0.1:9/'], { env: { PATH: box.work } }), /yt-dlp not found/);
 });

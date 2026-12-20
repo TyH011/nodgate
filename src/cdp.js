@@ -47,7 +47,7 @@ export class Cdp extends EventEmitter {
         this.#pending.delete(id);
         if (error) fail(error); else ok(result);
       };
-      const timer = setTimeout(() => settle(new Error(`Chrome did not answer in 30 s (${method}), the page may be hung; if it stays that way run: sb stop, then sb start`)), 30000);
+      const timer = setTimeout(() => settle(new Error(`Chrome did not answer in 30 s (${method}), the page may be hung; if it stays that way run: nodgate stop, then nodgate start`)), 30000);
       this.#pending.set(id, settle);
       this.#out.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
     });

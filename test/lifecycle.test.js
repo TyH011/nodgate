@@ -31,7 +31,7 @@ const sitePage = `<body><button onclick="log({ev:'site-click', host: location.ho
 
 let web, sites, box, siteLog, siteHits;
 const mode = (f) => fs.statSync(f).mode & 0o777;
-const sock = () => path.join(box.home, 'sb.sock');
+const sock = () => path.join(box.home, 'nodgate.sock');
 const onlyBrowser = () => {
   const b = browsers(box);
   assert.equal(b.length, 1, `expected one Chrome, found ${b.length}`);
@@ -48,7 +48,7 @@ const gone = (pid) => waitFor(`pid ${pid} to exit`, () => !procs(box.root).some(
 before(async () => {
   web = await serve(pages);
   const ports = {};
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-cert-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodgate-cert-'));
   try {
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=fixture',
       '-keyout', `${dir}/key`, '-out', `${dir}/cert`], { stdio: 'ignore', timeout: 20_000 });
@@ -95,8 +95,8 @@ test('Chrome runs on a pipe, with no TCP debugging port and no disguise', () => 
 
 test('a second start, or a login, is refused while running and does no harm', async () => {
   const { pid } = onlyBrowser();
-  assertError(await box.sb(['start']));
-  assertError(await box.sb(['login']));
+  assertError(await box.nodgate(['start']));
+  assertError(await box.nodgate(['login']));
   assert.equal(onlyBrowser().pid, pid);
   assert.match((await box.ok(['open', `${web.url}/plain`])).out, /Plain/);
 });
@@ -127,7 +127,7 @@ test('each site has the right URL and keeps one tab, without reloading, with its
   const yt = await open('youtube', 'https://studio.youtube.com');
   const { n } = pick((await box.ok(['read'])).out, 'Site button');
   await open('tiktok', 'https://www.tiktok.com/tiktokstudio');
-  assertStale(await box.sb(['click', n]), n); // that number belongs to the YouTube tab
+  assertStale(await box.nodgate(['click', n]), n); // that number belongs to the YouTube tab
   await open('instagram', 'https://www.instagram.com');
   assert.equal(await open('youtube', 'https://studio.youtube.com'), yt, 'youtube tab was not reused');
   assert.equal(siteHits.filter((h) => h.host === 'studio.youtube.com' && h.path === '/').length, 1, 'youtube was reloaded');
@@ -142,7 +142,7 @@ test('a persistent cookie survives stop and start; stop leaves nothing behind', 
   await box.ok(['stop']);
   await waitFor('all processes to exit', () => procs(box.root).length === 0);
   assert.equal(fs.existsSync(sock()), false);
-  assert.equal((await box.sb(['status'])).code, 1);
+  assert.equal((await box.nodgate(['status'])).code, 1);
   await box.ok(['start']);
   await box.ok(['open', `${web.url}/who`]);
   assert.match(web.hits.findLast((h) => h.path === '/who').cookie, /keep=me-123/);
@@ -153,7 +153,7 @@ test('SIGKILL of the daemon does not block an immediate start', async () => {
   const chrome = onlyBrowser().pid;
   process.kill(daemon, 'SIGKILL');
   await gone(daemon);
-  const s = await box.sb(['status']);
+  const s = await box.nodgate(['status']);
   assert.equal(s.code, 1);
   assert.match(s.out, /^not running\b/);
   await box.ok(['start']);
@@ -166,7 +166,7 @@ test('when Chrome is closed, the daemon exits and removes the socket', async () 
   process.kill(onlyBrowser().pid, 'SIGTERM');
   await gone(daemon);
   assert.equal(fs.existsSync(sock()), false);
-  assert.equal((await box.sb(['status'])).code, 1);
+  assert.equal((await box.nodgate(['status'])).code, 1);
 });
 
 test('start and login are refused while another Chrome has the profile', async () => {
@@ -179,8 +179,8 @@ test('start and login are refused while another Chrome has the profile', async (
     await waitFor('profile lock', () => {
       try { return fs.readlinkSync(path.join(box.profile, 'SingletonLock')).endsWith(`-${other.pid}`); } catch { return false; }
     });
-    assertError(await box.sb(['start']));
-    assertError(await box.sb(['login']));
+    assertError(await box.nodgate(['start']));
+    assertError(await box.nodgate(['login']));
     assert.equal(other.exitCode, null, 'the other Chrome must be left alone');
   } finally {
     other.kill('SIGTERM');
@@ -190,7 +190,7 @@ test('start and login are refused while another Chrome has the profile', async (
 
 test('two starts at the same time give one daemon and one Chrome', async () => {
   await waitFor('old Chrome to exit', () => procs(box.root).length === 0);
-  const rs = await Promise.all([box.sb(['start']), box.sb(['start'])]);
+  const rs = await Promise.all([box.nodgate(['start']), box.nodgate(['start'])]);
   assert.ok(rs.some((r) => r.code === 0), JSON.stringify(rs));
   await box.ok(['status']);
   onlyBrowser();
@@ -209,10 +209,10 @@ test('stop is not held up by a page that asks before leaving', async () => {
 test('stop says so when Chrome had to be killed', async () => {
   await box.ok(['start']);
   process.kill(onlyBrowser().pid, 'SIGSTOP'); // frozen: it cannot close cleanly
-  const r = await box.sb(['stop']);
+  const r = await box.nodgate(['stop']);
   assert.match(r.out + r.err, /kill/i);
   await waitFor('all processes to exit', () => procs(box.root).length === 0);
-  assert.equal((await box.sb(['status'])).code, 1);
+  assert.equal((await box.nodgate(['status'])).code, 1);
 });
 
 test('the normal Chrome profile location was never created', () => {
