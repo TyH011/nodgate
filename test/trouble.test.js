@@ -15,6 +15,7 @@ const pages = {
   '/endless': '<title>Endless</title><p>text</p><img src="/never">',
   '/never': () => {},
   '/field': '<title>Field</title><input aria-label="Name"><textarea aria-label="Text"></textarea>',
+  '/file': `<title>File</title><input type="file" aria-label="Video" onchange="log({ev:'file', name: this.files[0].name})">`,
   '/button': `<title>Button</title><button onclick="log({ev:'click'})">Publish</button>`,
 };
 let web, box, silent;
@@ -24,7 +25,7 @@ before(async () => {
   silent = net.createServer(() => {}); // takes the connection, never answers
   await new Promise((r) => silent.listen(0, '127.0.0.1', r));
   box = sandbox({ 'site.test': new URL(web.url).port, 'www.tiktok.com': silent.address().port });
-  await box.ok(['start']);
+  await box.ok(['start'], { env: { LANG: undefined, LC_ALL: undefined, LC_CTYPE: undefined } });
 });
 after(async () => { await box?.cleanup(); web?.close(); silent?.close(); });
 
@@ -77,6 +78,13 @@ test('line separators from copied text are typed, not refused', async () => {
   const out = await visit('/field');
   await box.ok(['type', pick(out, 'Text').n, 'one\u2028two\u2029three']);
   assert.match((await box.ok(['read'])).out, /one.*two.*three/);
+});
+
+test('a file name with an accent arrives, also without a UTF-8 locale', async () => {
+  const file = path.join(box.work, 'môj klip č.mp4');
+  fs.writeFileSync(file, 'x');
+  await box.ok(['upload', pick(await visit('/file'), 'Video').n, file]);
+  assert.equal((await web.logged('the file', (l) => l.ev === 'file')).name, 'môj klip č.mp4');
 });
 
 test('a damaged list of allowed buttons stops the click and names the file', async () => {

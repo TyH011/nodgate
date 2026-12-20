@@ -544,14 +544,16 @@ async function main() {
   process.umask(0o077);
   await claimProfile(p);
   chrome = spawn(findChrome(), chromeArgs(p.profile, '--remote-debugging-pipe', 'about:blank'),
-    { stdio: ['ignore', 'inherit', 'inherit', 'pipe', 'pipe'] });
+    // without a UTF-8 locale Chrome silently attaches nothing when a file name has an accent
+    { env: { LC_CTYPE: 'C.UTF-8', ...process.env }, stdio: ['ignore', 'inherit', 'inherit', 'pipe', 'pipe'] });
   chromeExit = new Promise((done) => { chrome.once('exit', done).once('error', done); });
   cdp = new Cdp(chrome.stdio[3], chrome.stdio[4]);
   cdp.on('event', onEvent);
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => stop().then(() => process.exit()));
 
   await Promise.race([
-    cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'page' }] }),
+    cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'page' }] })
+      .catch((e) => { throw e.message === 'Chrome closed' ? new Error(`Chrome closed right after it started, see ${p.log}`) : e; }),
     chromeExit.then((why) => { throw new Error(`Chrome did not start (${why?.message || `exit code ${why}`}), see ${p.log}`); }),
   ]);
   if (!await until(() => tabs.size, 10000)) throw new Error('Chrome opened no tab');

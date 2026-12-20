@@ -42,9 +42,9 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 | `nodgate choose <n> <option>` | picks an option of a `<select>` by its visible text (whitespace collapsed, exact, case-sensitive) and fires `input` and `change`. Errors when n is not a `<select>`, is disabled, is `multiple`, or when no option, a disabled one, or more than one matches; the error for no match lists the options, cut if long. An `<option label>` is matched by its label. If the page does not keep the choice: exit 1 |
 | `nodgate wait <text> [seconds]` | waits until a line of `nodgate read` contains the text (case-sensitive), then prints title, URL and only the matching lines. Default 30 s, at most 120. On timeout: `"<text>" did not appear in <s> s`, exit 1. Does not change what `read --new` compares with, and survives a navigation while it waits. Never matches its own title/url lines. Numbers it prints work at once. Empty text, or seconds that are not a whole number from 1 to 120, are usage errors |
 | `nodgate log [count]` | prints the last actions, newest last, default 20. Works without the daemon. A count below 1 is a usage error |
-| `nodgate upload <n> <file>` | `DOM.setFileInputFiles` on file input n with the absolute path; no size limit. Errors if the file is missing, is not a regular file, or n is not a file input |
-| `nodgate shot [path]` | PNG of the visible page; prints the absolute path |
-| `nodgate watch <url>` | runs yt-dlp (never with the user's config or cookies) and ffmpeg, without the daemon. Saves `video.mp4` and sheets of 10 frames in `<data dir>/watched/`; one frame a second, at most 300 |
+| `nodgate upload <n> <file>` | `DOM.setFileInputFiles` on file input n with the absolute path; no size limit. Errors if the file is missing, is not a regular file, or n is not a file input. Refuses nodgate's own files (profile, logs, `allowed.json`), also through a symlink. Asks first on any host but those of the three sites |
+| `nodgate shot [path]` | PNG of the visible page; prints the absolute path. Refuses a path that exists |
+| `nodgate watch <url>` | runs yt-dlp (never with the user's config or cookies) and ffmpeg, without the daemon. Saves `video.mp4` and sheets of 10 frames in `<data dir>/watched/`; one frame a second, at most 300. Each tool may take at most 5 minutes |
 
 - Element numbers belong to the last `nodgate read` of that tab. Commands fail with
   `element <n> is stale, run: nodgate read` after navigation, after any URL change (pushState included),
@@ -72,15 +72,20 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 - `nodgate type <n> ""` clears the field. Text starting with `-` is typed literally.
 - `nodgate open <site>` from another tab returns to the site's tab without reloading it.
 - Errors go to stderr as one line, `nodgate: <message>`, exit code 1. Usage errors exit 2.
-- Every wait has a timeout; a command never hangs for ever.
+- Every wait has a timeout; a command never hangs for ever. A page that never finishes loading delays one command, not all.
+- If something fails after a click, Enter or choice has reached the page, the error says that it may already have worked.
+- `start` and `login` fail without a display, and when Chrome cannot write its profile (Chromium from Snap).
 
 ## Approval
 
 - `click` asks the person first, in a window that no `nodgate` command can reach. It fails closed: everything
-  needs approval except text fields, `<a>` links to another http(s) page, and loopback hosts.
+  needs approval except text fields (by tag and by role, not read-only) and loopback hosts. Links ask too, because a page can put any
+  action behind one; `open` does not.
+- A click never goes to a point where a frame of another site would get it, also not one inside a closed shadow root.
 - The page does not notice the window: it keeps the focus, so a list of suggestions stays open.
 - Answers: no, once, always. Closing the window, 5 minutes of silence, or a caller that is gone mean no.
-- "Always" is kept in `<data dir>/allowed.json` by host, role and name. Unnamed elements cannot get it.
+- "Always" is kept in `<data dir>/allowed.json` by origin, role and name. Elements without a name or with a cut one cannot get it,
+  and neither can uploads. A damaged file stops the action.
 - After approval every check on the element runs again, so a button that changed meanwhile is stale.
 
 - `press Enter` and `choose` ask too, with labels `press Enter in <role> "<name>"` and

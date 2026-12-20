@@ -12,14 +12,14 @@ description: Drive the user's signed-in YouTube, TikTok and Instagram accounts f
 ```sh
 nodgate status || nodgate start
 nodgate open youtube                # or tiktok, instagram, or a URL
-nodgate wait "Nahrať videá"         # a word you expect on the page, in the page's language
+nodgate wait "Upload videos"         # a word you expect on the page, in the page's language
 nodgate read --buttons              # [12] button "Save"
 nodgate click 12 && nodgate read --new   # only what changed
 ```
 
 ## Spend few tokens
 
-- Open the exact page by URL instead of clicking through menus. Links need no approval; `nodgate read --links` shows addresses.
+- Open the exact page by URL instead of clicking through menus. `open` needs no approval, clicking a link does; `nodgate read --links` shows addresses.
 - `read --buttons` to act, `read --new` after an action, a full `read` once when the text matters.
 - Put several steps in one shell command, and print only the lines you need with `grep`.
 - `nodgate wait` instead of reading in a loop or sleeping.
@@ -27,7 +27,7 @@ nodgate click 12 && nodgate read --new   # only what changed
 
 ## Approval
 
-- `click`, `press Enter` and `choose` open a window in which the user decides. Text fields, links to another page, typing and uploading do not.
+- `click`, `press Enter` and `choose` open a window in which the user decides, and so does `upload` outside the three sites. Text fields, typing and `open` do not.
 - Say which button is coming before you run the command, and give it a time limit of at least 6 minutes.
 - "The user did not allow it" is an answer. Do not try again or look for a way round it. Never edit `allowed.json`.
 - Get a clear yes for this post before the click that publishes, sends or deletes.

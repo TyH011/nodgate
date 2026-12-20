@@ -52,7 +52,7 @@ let web, box;
 
 before(async () => {
   web = await serve(pages);
-  box = sandbox({ 'site.test': new URL(web.url).port, 'victim.test': new URL(web.url).port }, '--remote-debugging-port=0');
+  box = sandbox({ 'localhost.site.test': new URL(web.url).port, '127.0.0.1.site.test': new URL(web.url).port, 'site.test': new URL(web.url).port, 'victim.test': new URL(web.url).port }, '--remote-debugging-port=0');
   await box.ok(['start']);
 });
 after(async () => { await box?.cleanup(); web?.close(); });
@@ -414,6 +414,17 @@ test('nodgate never gives away its own files, also not through a link', async ()
   fs.symlinkSync(path.join(box.home, 'log.jsonl'), link);
   const { n } = pick(await read('/file'), 'Pick');
   for (const file of [path.join(box.home, 'log.jsonl'), link]) assertRefused(await box.nodgate(['upload', n, file]), /its own files/);
+});
+
+test('a host that only looks like this computer still asks', async () => {
+  for (const host of ['localhost.site.test', '127.0.0.1.site.test']) {
+    await box.ok(['open', `http://${host}/`]);
+    const run = box.nodgate(['click', pick((await box.ok(['read'])).out, 'Publish').n]);
+    await answer(await asked(), 'Do not allow');
+    assertRefused(await run, /did not allow/);
+    await noWindow();
+  }
+  assert.deepEqual(clicks(), []);
 });
 
 test('a dialog of another tab says where it comes from', async () => {
