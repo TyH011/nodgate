@@ -14,7 +14,8 @@ export function install() {
   const MAX_TEXT = 50000;
   const MAX_ELEMENTS = 50000;
   const MAX_VALUE = 6000;
-  let refs = [];
+  let refs = new Map(); // number -> { el, id }
+  let lastNumber = 0; // never reused, so an old number cannot point at another element
   const passwords = new WeakSet(); // a "show password" button turns type=password into text
 
   // <input name="childNodes"> hides form.childNodes, so read these from the prototype.
@@ -120,7 +121,8 @@ export function install() {
   }
 
   function read() {
-    refs = [];
+    const before = new Map([...refs].map(([n, { el, id }]) => [el, { n, id }]));
+    refs = new Map();
     const elements = [];
     const notes = [];
     const text = [];
@@ -139,8 +141,11 @@ export function install() {
     function addElement(el) {
       if (elementRoom <= 0) { cutElements++; return; }
       const label = labelOf(el);
-      const line = `[${refs.length + 1}] ${label} ${stateOf(el)}`.trim();
-      refs.push({ el, id: identity(el, label) });
+      const id = identity(el, label);
+      const old = before.get(el);
+      const n = old?.id === id ? old.n : ++lastNumber; // an unchanged element keeps its number
+      const line = `[${n}] ${label} ${stateOf(el)}`.trim();
+      refs.set(n, { el, id });
       elements.push(line);
       elementRoom -= line.length;
     }
@@ -189,7 +194,7 @@ export function install() {
 
   /** The element the last read numbered n, only if it still is what that read showed. */
   function get(n) {
-    const ref = refs[n - 1];
+    const ref = refs.get(n);
     if (!ref?.el.isConnected || !ref.el.ownerDocument.defaultView || identity(ref.el) !== ref.id) throw new Error('stale');
     return ref.el;
   }
@@ -329,7 +334,11 @@ export function install() {
         }
         const hit = elementAt(x, y);
         const target = hit && activated(hit, el);
-        if (target === el) return { x, y, label: labelOf(el) };
+        if (target === el) {
+          // where the element is, as fractions of the window, for the approval screenshot
+          const box = [(x - r.width * fx) / innerWidth, (y - r.height * fy) / innerHeight, r.width / innerWidth, r.height / innerHeight];
+          return { x, y, box, label: labelOf(el) };
+        }
         blocker ||= target;
       }
     }
@@ -380,7 +389,7 @@ export function install() {
 
   /** Runs before every typing step. The label may change while typing, so get() is too strict here. */
   function typing(n) {
-    const { el } = refs[n - 1];
+    const { el } = refs.get(n);
     if (isPassword(el)) throw new Error(`element ${n} became a password field, typing stopped`);
     if (!el.isConnected || !hasFocus(el)) throw new Error(`element ${n} lost the focus, typing stopped`);
   }
@@ -392,13 +401,13 @@ export function install() {
   }
 
   function valueAt(n) {
-    const { el } = refs[n - 1];
+    const { el } = refs.get(n);
     return isPassword(el) ? null : valueOf(el);
   }
 
   /** After sb open: old numbers must not work, even if the document stayed. */
   function opened() {
-    refs = [];
+    refs = new Map();
     return info();
   }
 

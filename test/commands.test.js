@@ -16,6 +16,10 @@ const SPY = `<script>addEventListener('mousedown', (e) => log({ ev: 'down', on: 
 const pages = {
   '/plain': '<title>Plain Page</title><p>plain text here</p>',
   '/slow': `<title>too early</title><img src="/slow.png" alt=""><script>onload = () => { document.title = 'Fully Loaded'; }</script>`,
+  '/read-new': `<title>Read new</title><p>old text</p><div id="menu"></div>${button('First')} ${button('Second')}
+    <button onclick="top_()">Menu</button><script>
+      function top_() { menu.innerHTML = '<p>old text</p><p>fresh text</p><button onclick="log({ev:\\'click\\', id:\\'Delete\\'})">Delete</button>'; }
+    </script>`,
   '/slow.png': (req, res) => { setTimeout(() => res.end(), 700); },
   '/hang': () => {}, // never answers
 
@@ -494,6 +498,32 @@ test('upload refuses a missing file, a directory, a device and a wrong element',
   assertError(await box.sb(['upload', pick(out, 'Not a file input').n, file]));
   await read();
   assert.deepEqual(web.log, []);
+});
+
+test('read --new prints only what changed, and old numbers keep meaning the same element', async () => {
+  await open('/read-new');
+  const full = (await box.ok(['read'])).out;
+  assert.match((await box.ok(['read', '--new'])).out, /nothing new, 0 lines gone/);
+  await box.ok(['click', pick(full, 'Menu').n]);
+  const { out } = await box.ok(['read', '--new']);
+  assert.deepEqual(elements(out).map((e) => e.name), ['Delete']); // it is above First and Second on the page
+  assert.match(out, /^\| fresh text$/m);
+  assert.equal(out.match(/^\| old text$/gm).length, 1); // the second copy is new, the first is not
+  assert.doesNotMatch(out, /First|Second/);
+  assert.ok(!elements(full).some((e) => e.n === pick(out, 'Delete').n), 'a number was used twice');
+  await box.ok(['click', pick(full, 'First').n]);
+  await web.logged('click on First with its first number', (l) => l.id === 'First');
+  assert.deepEqual(clicks().map((l) => l.id), ['First']);
+  await open('/read-new'); // a new page: everything is new
+  assert.match((await box.ok(['read', '--new'])).out, /"First"[^]*old text/);
+});
+
+test('read --buttons leaves out the page text, other flags are refused', async () => {
+  await open('/read-new');
+  const { out } = await box.ok(['read', '--buttons']);
+  assert.deepEqual(elements(out).map((e) => e.name), ['First', 'Second', 'Menu']);
+  assert.doesNotMatch(out, /^\|/m);
+  assert.equal((await box.sb(['read', '--all'])).code, 2);
 });
 
 test('numbers are stale after open, even on the same page', async () => {

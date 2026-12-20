@@ -27,7 +27,7 @@ const squash = (s) => s.replace(/\s+/g, ' ').trim();
 function onEvent(method, params, session) {
   if (method === 'Target.attachedToTarget') {
     const id = params.targetInfo.targetId;
-    tabs.set(id, { id, session: params.sessionId, frame: id, loading: false, ctx: null, url: '', known: false });
+    tabs.set(id, { id, session: params.sessionId, frame: id, loading: false, ctx: null, url: '', known: false, lines: [] });
     // new tabs are held until Page events are on, so an instant alert() cannot slip past
     for (const m of ['Page.enable', 'Runtime.runIfWaitingForDebugger']) cdp.send(m, {}, params.sessionId).catch(() => {});
     return;
@@ -45,6 +45,7 @@ function onEvent(method, params, session) {
     tab.frame = params.frame.id;
     tab.url = params.frame.url;
     tab.ctx = null; // element numbers die with the document
+    tab.lines = [];
   } else if (method === 'Page.frameStartedLoading' && params.frameId === tab.frame) tab.loading = true;
   else if (method === 'Page.frameStoppedLoading' && params.frameId === tab.frame) tab.loading = false;
 }
@@ -125,7 +126,7 @@ async function press(tab, key) {
 }
 
 /** Asks the person about a click, in a window that no sb command can reach. Throws unless they allow it. */
-async function approve(tab, n) {
+async function approve(tab, n, box) {
   const label = await onElement(tab, 'approval', [n]);
   const host = URL.parse(tab.url)?.hostname;
   if (!label || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host)) return;
@@ -139,7 +140,7 @@ async function approve(tab, n) {
   let answer;
   try {
     await cdp.send('Page.setDocumentContent',
-      { frameId: ask.frame, html: approvalPage(host, label, !label.endsWith(' ""'), data) }, ask.session);
+      { frameId: ask.frame, html: approvalPage(host, label, !label.endsWith(' ""'), data, box) }, ask.session);
     await front(ask);
     while (!answer && !caller.destroyed && Date.now() < end) {
       await sleep(200);
@@ -174,6 +175,7 @@ const commands = {
     await front(tab);
     if (!switchOnly) {
       tab.ctx = null;
+      tab.lines = [];
       leaving = tab.session;
       const { errorText } = await cdp.send('Page.navigate', { url }, tab.session).finally(() => { leaving = null; });
       if (errorText) throw new Error(`cannot open ${url}: ${errorText}`);
@@ -184,17 +186,33 @@ const commands = {
     return [`title: ${title}`, `url: ${at}`, ...(loaded ? [] : [`(still loading after ${LOAD_MS / 1000} s)`])].join('\n');
   },
 
-  async read() {
-    const { title, url, text, elements, notes } = await inPage(currentTab(), 'read');
+  async read(...flags) {
+    const tab = currentTab();
+    const { title, url, text, elements, notes } = await inPage(tab, 'read');
+    const before = new Map(); // line of the last read -> how many times it was there
+    for (const line of tab.lines) before.set(line, (before.get(line) || 0) + 1);
+    const isNew = (line) => {
+      const left = before.get(line) || 0;
+      before.set(line, left - 1);
+      return left <= 0;
+    };
     // The bar keeps page text from passing for one of our element lines.
-    return [`title: ${title}`, `url: ${url}`, ...elements, ...notes, ...text.map((line) => `| ${line}`)].join('\n');
+    const all = [...elements, ...notes, ...text.map((line) => `| ${line}`)];
+    tab.lines = all;
+    let shown = flags.includes('--new') ? all.filter(isNew) : all;
+    if (flags.includes('--buttons')) shown = shown.filter((line) => !line.startsWith('| '));
+    if (flags.includes('--new')) {
+      const gone = [...before.values()].reduce((sum, n) => sum + Math.max(n, 0), 0);
+      shown.push(`(${shown.length ? '' : 'nothing new, '}${gone} lines gone or changed since the last read)`);
+    }
+    return [`title: ${title}`, `url: ${url}`, ...shown].join('\n');
   },
 
   async click(n) {
     const tab = currentTab();
     await front(tab);
-    await onElement(tab, 'point', [n]); // scrolls it into the screenshot, and fails before anyone is asked
-    await approve(tab, n);
+    const { box } = await onElement(tab, 'point', [n]); // scrolls it into the screenshot, and fails before anyone is asked
+    await approve(tab, n, box);
     const { x, y, label } = await onElement(tab, 'point', [n]);
     const mouse = (type, rest) => cdp.send('Input.dispatchMouseEvent', { type, x, y, ...rest }, tab.session);
     await mouse('mouseMoved');

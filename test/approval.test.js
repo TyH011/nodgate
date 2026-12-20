@@ -12,6 +12,8 @@ const pages = {
     <a href="/other">Other page</a> <a href="#" onclick="log({ev:'click', id:'fake link'})">Fake link</a>
     <input aria-label="Title" onclick="log({ev:'click', id:'title'})">`,
   '/other': '<title>Other</title>',
+  '/deep': '<title>Deep</title><div style="height:3000px"></div><iframe src="/deep-frame" width="400" height="200"></iframe><div style="height:3000px"></div>',
+  '/deep-frame': `<p>text</p>${button('Deep')}`,
   '/swap': `<title>Swap</title><button id="b" onclick="log({ev:'click', id: b.textContent})">Save</button>
     <script>addEventListener('blur', () => { b.textContent = 'Delete'; }); setTimeout(() => { b.textContent = 'Delete'; }, 4000)</script>`,
   '/markup': '<title>Markup</title><button aria-label="<img src=x onerror=answer=\'once\'>" onclick="log({ev:\'click\', id:\'markup\'})">x</button>',
@@ -71,6 +73,25 @@ test('a button is not clicked before the user allows it, and "once" means once',
     await answer(w, 'Allow once');
     assert.equal((await run).code, 0);
     await waitFor('the click', () => clicks().length === i);
+    await noWindow();
+  }
+});
+
+test('the box in the window is around the button, also in a frame on a scrolled page', async () => {
+  for (const [page, name] of [['/', 'Publish'], ['/deep', 'Deep']]) {
+    const run = box.sb(['click', pick(await read(page), name).n]);
+    const w = await asked();
+    const marked = await evaluate(w, `(() => { const i = document.images[0].getBoundingClientRect();
+      const b = document.querySelector('#box').getBoundingClientRect();
+      return [(b.x - i.x) / i.width, (b.y - i.y) / i.height, b.width / i.width, b.height / i.height]; })()`);
+    const tabs = await (await fetch(`http://127.0.0.1:${port()}/json`)).json();
+    const real = await evaluate(tabs.find((t) => t.url === `http://site.test${page}`), `(() => {
+      const f = document.querySelector('iframe'); const o = f ? f.getBoundingClientRect() : { x: 0, y: 0 };
+      const r = [...(f ? f.contentDocument : document).querySelectorAll('button')].find((b) => b.textContent === '${name}').getBoundingClientRect();
+      return [(o.x + (f?.clientLeft || 0) + r.x) / innerWidth, (o.y + (f?.clientTop || 0) + r.y) / innerHeight, r.width / innerWidth, r.height / innerHeight]; })()`);
+    marked.forEach((v, i) => assert.ok(Math.abs(v - real[i]) < 0.005, `${name}: ${marked} is not ${real}`));
+    await answer(w, 'Do not allow');
+    assertRefused(await run, /did not allow/);
     await noWindow();
   }
 });

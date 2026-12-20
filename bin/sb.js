@@ -10,7 +10,9 @@ const USAGE = `usage:
   sb login               sign in by hand, then close the window
   sb start | stop | status
   sb open <site or url>  sites: ${Object.keys(SITES).join(', ')}
-  sb read                page text and numbered elements
+  sb read [--new] [--buttons]
+                         numbered elements and page text; only what changed since
+                         the last read; without the page text
   sb click <n>
   sb type <n> <text>
   sb upload <n> <file>
@@ -18,7 +20,7 @@ const USAGE = `usage:
   sb watch <url>         download a video and make sheets of its frames`;
 
 // command -> [fewest, most] arguments
-const ARGS = { login: [0, 0], start: [0, 0], stop: [0, 0], status: [0, 0], open: [1, 1], read: [0, 0],
+const ARGS = { login: [0, 0], start: [0, 0], stop: [0, 0], status: [0, 0], open: [1, 1], read: [0, 2],
   click: [1, 1], type: [2, 2], upload: [2, 2], shot: [0, 1], watch: [1, 1] };
 
 // Page text is untrusted: drop control, text-direction and invisible characters before the terminal sees them.
@@ -118,6 +120,7 @@ async function main([cmd, ...args]) {
   const [least, most] = ARGS[cmd];
   if (args.length < least || args.length > most) return fail(`wrong number of arguments for ${cmd}, run: sb help`, 2);
   if (/^(click|type|upload)$/.test(cmd) && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not an element number: ${args[0]}`, 2);
+  if (cmd === 'read' && !args.every((a) => /^--(new|buttons)$/.test(a))) return fail('read takes only --new and --buttons', 2);
   // relative paths mean the caller's directory, not the daemon's
   if (cmd === 'upload') args[1] = resolve(args[1]);
   if (cmd === 'shot' && args.length) args[0] = resolve(args[0]);

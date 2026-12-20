@@ -26,13 +26,15 @@ sb start
 | `sb start`, `sb stop`, `sb status` | start or stop the background browser; `status` exits 0 if running, 1 if not |
 | `sb open <site or url>` | `youtube`, `tiktok`, `instagram` or an http(s) URL |
 | `sb read` | elements as `[n] role "name"` and their state, then page text (lines starting with `\|`) |
+| `sb read --new` | only the lines that are new since the last read of that tab, for example after a click |
+| `sb read --buttons` | without the page text; works together with `--new` |
 | `sb click <n>` | clicks element n, after you allow it (see below) |
 | `sb type <n> <text>` | replaces the text of field n; `""` clears it |
 | `sb upload <n> <file>` | gives a file to file input n |
 | `sb shot [path]` | saves a PNG of the visible page and prints its path |
 | `sb watch <url>` | downloads a public video and makes sheets of its frames, so an agent can look at it |
 
-Numbers come from the last `sb read` of that tab. If the URL or the element has changed, the
+Numbers come from the last `sb read` of that tab. An element keeps its number while it stays the same. If the URL or the element has changed, the
 command fails with `element <n> is stale, run: sb read`.
 
 Each site keeps one tab. `sb open youtube` from another tab goes back to it without reloading, so an
@@ -47,7 +49,7 @@ Data is kept in `~/.local/share/social-browser` (or `$XDG_DATA_HOME/social-brows
 
 ## Approval
 
-Before sb clicks a button, a window shows you the site, the button and the page, and you choose: do not
+Before sb clicks a button, a window shows you the site and the page with the button marked in red, and you choose: do not
 allow, allow once, or always allow that button on that site. Closing the window means no. After 5 minutes
 without an answer the click fails, so give your agent's `sb click` a time limit of at least 6 minutes.
 
