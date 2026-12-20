@@ -192,7 +192,8 @@ test('start and login are refused while another Chrome has the profile', { skip:
 });
 
 test('two starts at the same time give one daemon and one Chrome', async () => {
-  await waitFor('old Chrome to exit', () => procs(box.root).length === 0);
+  // the main process: on Windows Chrome's helpers may outlive a killed browser for a while
+  await waitFor('old Chrome to exit', () => browsers(box).length === 0);
   const rs = await Promise.all([box.nodgate(['start']), box.nodgate(['start'])]);
   assert.ok(rs.some((r) => r.code === 0), JSON.stringify(rs));
   await box.ok(['status']);

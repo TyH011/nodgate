@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { homedir } from 'node:os';
-import { delimiter, join, posix, resolve, win32, sep } from 'node:path';
+import { join, posix, resolve, win32, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -32,7 +32,7 @@ export function dataDir(platform, env, home) {
   if (env.NODGATE_HOME) return env.NODGATE_HOME;
   if (platform === 'darwin') return posix.join(home, 'Library/Application Support/Nodgate');
   if (platform === 'win32') return win32.join(env.LOCALAPPDATA || win32.join(home, 'AppData', 'Local'), 'Nodgate');
-  return join(env.XDG_DATA_HOME || join(home, '.local/share'), 'nodgate');
+  return posix.join(env.XDG_DATA_HOME || posix.join(home, '.local/share'), 'nodgate');
 }
 
 export function paths() {
@@ -84,7 +84,7 @@ export function chromeCandidates(platform, env, home) {
       .map((dir) => win32.join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe'));
   }
   return ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
-    .flatMap((name) => (env.PATH || '').split(delimiter).map((dir) => join(dir, name)));
+    .flatMap((name) => (env.PATH || '').split(posix.delimiter).map((dir) => posix.join(dir, name)));
 }
 
 export function findChrome() {

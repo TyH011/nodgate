@@ -158,7 +158,7 @@ test('every action is logged with its fields, in a private file', async () => {
     assert.ok(new Date(e.when).toISOString() === e.when && Date.parse(e.when) >= start - 1, e.when);
   }
   assert.equal(entries().length, before + 6);
-  assert.equal(fs.statSync(file()).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file()).mode & 0o777, 0o600); // Windows has no modes
 });
 
 test('read, wait, shot and status are not logged', async () => {
