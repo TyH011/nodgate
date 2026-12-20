@@ -11,7 +11,8 @@ after(() => box.cleanup());
 // Records its arguments, then stays open until released, like a Chrome window would.
 const stub = script(path.join(box.root, 'stub'),
   `for a; do case "$a" in --user-data-dir=*) mkdir -p "\${a#*=}";; esac; done; printf '%s\\0' "$@" > "$0.tmp"; mv "$0.tmp" "$0.args"; while [ ! -e "$0.release" ]; do sleep 0.05; done`);
-const stubEnv = { NODGATE_CHROME: stub, NODGATE_HEADLESS: undefined };
+// the stub needs no screen, but login checks for one
+const stubEnv = { NODGATE_CHROME: stub, NODGATE_HEADLESS: undefined, DISPLAY: ':0' };
 
 async function login(env = {}) {
   fs.rmSync(`${stub}.args`, { force: true });
