@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, findChrome, needDisplay, paths } from '../src/common.js';
+import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, desktopEntry, findChrome, needDisplay, paths } from '../src/common.js';
 
 const USAGE = `usage:
   nodgate login               sign in by hand, then close the window
@@ -64,6 +64,7 @@ function request(cmd, args, ms) {
 
 async function login() {
   needDisplay();
+  desktopEntry();
   const p = paths();
   await claimProfile(p);
   console.log('Sign in to each site, then close the Chrome window.');
@@ -76,6 +77,7 @@ async function login() {
 
 async function start() {
   needDisplay();
+  if (process.env.NODGATE_HEADLESS !== '1') desktopEntry();
   const { log } = paths();
   const fd = openSync(log, 'a', 0o600);
   const daemon = spawn(process.execPath, [fileURLToPath(new URL('../src/daemon.js', import.meta.url))],

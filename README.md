@@ -9,6 +9,56 @@ YouTube, TikTok and Instagram accounts. It uses a Chrome profile of its own: nod
 your normal Chrome profile. You sign in by hand once, in a plain Chrome window that the agent
 cannot reach.
 
+## Why Nodgate
+
+**It costs your agent far fewer tokens.** Many browser tools for agents work by looking at screenshots. A screenshot of a
+1258×887 window costs Claude about 1,490 tokens (width × height / 750). Nodgate gives the agent the page as short text
+instead, with only the parts it needs. Measured on the real sites, signed in, on 2026-12-20:
+
+| Page | Whole page (`read`) | Only buttons and fields (`read --buttons`) | Only what changed (`read --new`) | One screenshot |
+|---|---|---|---|---|
+| YouTube Studio | ~820 tokens | ~490 | ~40 | ~1,490 |
+| TikTok Studio | ~6,200 | ~420 | ~30 | ~1,490 |
+| Instagram | ~1,800 | ~1,440 | ~30 | ~1,490 |
+
+Text is counted at about 4 characters a token, so these are estimates. The usual step after a click is to check what
+changed. With a screenshot that costs about 1,490 tokens; with `read --new` it costs 30 to 40, about 40 times less.
+
+For a sense of scale: posting one video with a screenshot-based browser extension took 88 browser actions and 79
+screenshots. If those screenshots were the size above, they alone came to roughly 118,000 tokens. The same job has not
+yet been measured end to end with Nodgate, so this is not a like-for-like comparison.
+
+**It is fast.** Reading a page takes about 0.07 s and a screenshot about 0.3 s. Most time is saved by taking fewer steps:
+the agent opens the exact page by its address, waits for a word with `nodgate wait` instead of checking again and again,
+and acts on numbered buttons instead of guessing positions in a picture. A small script built on it reads the numbers of
+five videos on all three sites in about 30 seconds.
+
+**You stay in control without doing the work.** The agent fills in forms and uploads files. You only answer a window when it
+wants to click, press Enter or pick an option, and you see exactly which button it means. `nodgate log` keeps a record
+of everything it did.
+
+**It keeps your normal browser out of it.** Nodgate uses its own Chrome profile, signed in only to the accounts you give
+it, and opens no network port. It has no npm dependencies, so there is little code to trust.
+
+### Compared with other ways to let an agent use a browser
+
+| | Nodgate | Claude in Chrome (extension) | Playwright MCP |
+|---|---|---|---|
+| What the agent reads | Numbered text: the whole page, only buttons and fields, or only what changed | Screenshots, plus page text and element search | A text snapshot of the page (accessibility tree) |
+| Checking the result of a click | ~30–40 tokens (`read --new`, measured) | ~1,490 tokens for one screenshot of this window size | A new snapshot of the page; not measured here |
+| Asks you before acting | Always, for every click, Enter and dropdown choice, in a window that shows the exact button | In "Manually approve" mode before each action; in other modes it asks only for some things, such as sensitive data or downloads | Has no approval of its own; your agent app may ask before each tool call |
+| Which browser | Its own Chrome profile, signed in only to what you give it | Your everyday Chrome, with all your logins | Its own profile, one per project by default |
+| Uploading a video | Any size (61 MB tested on all three sites) | In our use it stopped at 10 MB, so you attached the video yourself | Has an upload tool; not tested here |
+| Record of what it did | `nodgate log` | Not checked | Not checked |
+| Runs on | Linux | Chrome on your desktop | Linux, Mac and Windows |
+| Made for | Routine work on your social accounts from a terminal agent | Working with Claude in the browser you already use | Testing and automating websites |
+
+The facts about the other two come from their documentation in December 2026 and from our own use; check the current
+versions before you rely on them. The token numbers come from the measurements above.
+
+**When not to use it:** if an official API already does what you need, use that. Nodgate is for the parts of the sites
+that have no API for you, such as posting from a personal account or reading the statistics pages. It runs only on Linux.
+
 ## Requirements
 
 - Linux with a desktop: signing in and the approval window need a screen
@@ -36,7 +86,9 @@ export PATH="$HOME/.npm-global/bin:$PATH"    # also add this line to ~/.profile
 ```
 
 To update: `nodgate stop`, `git pull`, `nodgate start`. To uninstall: `nodgate stop`, `npm unlink -g nodgate`, and
-delete `~/.local/share/nodgate`, which also deletes the logins.
+delete `~/.local/share/nodgate`, which also deletes the logins. `nodgate start` and `nodgate login` also add
+`~/.local/share/applications/nodgate.desktop` and `~/.local/share/icons/hicolor/scalable/apps/nodgate.svg`, so that
+your desktop shows the window as Nodgate with its own icon; delete those two files too.
 
 ## Commands
 

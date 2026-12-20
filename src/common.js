@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export const SITES = {
@@ -49,7 +50,8 @@ export function findChrome() {
 }
 
 export function chromeArgs(profile, ...rest) {
-  return [`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+  // --class: the desktop shows the window as Nodgate, not as another Google Chrome
+  return [`--user-data-dir=${profile}`, '--class=nodgate', '--no-first-run', '--no-default-browser-check',
     ...(process.env.NODGATE_HEADLESS === '1' ? ['--headless=new'] : []), ...rest];
 }
 
@@ -61,6 +63,24 @@ export function checkProfile(profile) {
 export function needDisplay() {
   if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY || process.env.NODGATE_HEADLESS === '1') return;
   throw new Error('no display found: nodgate needs a desktop session, for signing in and for the approval window');
+}
+
+/** Lets the desktop show nodgate's window with its own name and icon. Hidden from the app menu. */
+export function desktopEntry() {
+  const share = process.env.XDG_DATA_HOME || join(homedir(), '.local/share');
+  const icons = join(share, 'icons/hicolor/scalable/apps');
+  mkdirSync(icons, { recursive: true });
+  copyFileSync(fileURLToPath(new URL('../assets/icon.svg', import.meta.url)), join(icons, 'nodgate.svg'));
+  mkdirSync(join(share, 'applications'), { recursive: true });
+  writeFileSync(join(share, 'applications/nodgate.desktop'), `[Desktop Entry]
+Type=Application
+Name=Nodgate
+Comment=The browser your AI agent drives, with your approval
+Icon=nodgate
+Exec=nodgate start
+StartupWMClass=nodgate
+NoDisplay=true
+`);
 }
 
 /** Polls until fn() is truthy; returns false if that takes longer than ms. */
