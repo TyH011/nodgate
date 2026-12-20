@@ -65,6 +65,9 @@ export function needDisplay() {
   throw new Error('no display found: nodgate needs a desktop session, for signing in and for the approval window');
 }
 
+// GNOME ignores an entry whose program is not found, and `nodgate` may not be on PATH
+const quote = (s) => `"${s.replace(/["`$\\]/g, '\\$&')}"`;
+
 /** Lets the desktop show nodgate's window with its own name and icon. Hidden from the app menu. */
 export function desktopEntry() {
   const share = process.env.XDG_DATA_HOME || join(homedir(), '.local/share');
@@ -77,7 +80,7 @@ Type=Application
 Name=Nodgate
 Comment=The browser your AI agent drives, with your approval
 Icon=nodgate
-Exec=nodgate start
+Exec=${[process.execPath, fileURLToPath(new URL('../bin/nodgate.js', import.meta.url))].map(quote).join(' ')} start
 StartupWMClass=nodgate
 NoDisplay=true
 `);

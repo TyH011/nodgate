@@ -86,6 +86,7 @@ test('login: our profile, one tab per site, no debugging or automation flags, wa
   const share = path.join(box.fakeHome, '.local/share');
   assert.match(fs.readFileSync(path.join(share, 'applications/nodgate.desktop'), 'utf8'), /^Name=Nodgate$[^]*^Icon=nodgate$[^]*^StartupWMClass=nodgate$/m);
   assert.ok(fs.statSync(path.join(share, 'icons/hicolor/scalable/apps/nodgate.svg')).size > 0);
+  assert.match(fs.readFileSync(path.join(share, 'applications/nodgate.desktop'), 'utf8'), /^Exec="\/[^"]+" "\/[^"]+\/bin\/nodgate\.js" start$/m);
 });
 
 test('data dir defaults to XDG_DATA_HOME, then ~/.local/share', async () => {
