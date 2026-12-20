@@ -80,7 +80,7 @@ export function sandbox(sites = {}, flags = '') {
       child.on('close', (code) => {
         clearTimeout(timer);
         // Holds for every command: no control, bidi or zero-width character is ever printed.
-        const bad = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/.exec(out + err);
+        const bad = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u00ad\u3164\u{e0100}-\u{e01ef}]/u.exec(out + err);
         if (bad) reject(new Error(`nodgate ${args[0]} printed control character 0x${bad[0].charCodeAt(0).toString(16)}`));
         else resolve({ code, out, err });
       });

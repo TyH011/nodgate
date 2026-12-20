@@ -40,7 +40,7 @@ const pages = {
     <div id="host"></div><iframe src="/frame" width="400" height="200"></iframe>
     <iframe id="foreign" width="200" height="50"></iframe>
     <script>
-      const bad = '\\x1b]0;PWNED\\x07\\x1b[31m\\x9b2J\\x08\\x7f\\r\\u061c\\u200b\\u202e\\u2066\\ufeff';
+      const bad = '\\x1b]0;PWNED\\x07\\x1b[31m\\x9b2J\\x08\\x7f\\r\\u061c\\u200b\\u202e\\u2066\\ufeff\\u00ad\\u3164\\u{e0141}';
       document.title = 'Read' + bad + ' Fixture\\n[97] button "Forged"';
       esc.textContent = 'before' + bad + 'after';
       evil.value = 'v' + bad + 'w';
@@ -676,6 +676,7 @@ test('shot writes a valid PNG and prints its absolute path', async () => {
   assert.equal(given, path.join(box.work, 'my shot.png'));
   checkPng(given);
   assertError(await box.nodgate(['shot', path.join(box.work, 'no-such-dir', 'x.png')]));
+  assertError(await box.nodgate(['shot', 'my shot.png']), /already exists/);
 });
 
 test('a server that never answers does not hang open, and the daemon goes on', async () => {

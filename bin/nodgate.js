@@ -84,16 +84,19 @@ async function start() {
   return 'started';
 }
 
+const TOOL_MS = 300000;
+
 /** Runs a program and returns its output; its error text goes into the error. */
 function tool(name, args) {
   return new Promise((ok, no) => {
-    const child = spawn(name, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(name, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: TOOL_MS, killSignal: 'SIGKILL' });
     let out = '';
     let err = '';
     child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
     child.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(-2000); });
     child.on('error', (e) => no(e.code === 'ENOENT' ? new Error(`${name} not found, install it first`) : e));
-    child.on('close', (code) => (code ? no(new Error(`${name} failed: ${err.trim().split('\n').slice(-3).join(' ')}`)) : ok(out)));
+    child.on('close', (code, signal) => (signal
+      ? no(new Error(`${name} was stopped (${signal}); it may take at most ${TOOL_MS / 60000} minutes, check your internet connection`)) : code ? no(new Error(`${name} failed: ${err.trim().split('\n').slice(-3).join(' ')}`)) : ok(out)));
   });
 }
 
@@ -103,11 +106,11 @@ async function watch(url) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const video = join(dir, 'video.mp4');
   // --ignore-config: the user's own settings could read cookies from their normal browser
-  await tool('yt-dlp', ['--ignore-config', '--no-playlist', '--socket-timeout', '30', '-f', 'bv*[height<=1920]+ba/b',
+  await tool('yt-dlp', ['--ignore-config', '--no-playlist', '--socket-timeout', '15', '--max-filesize', '2G', '-f', 'bv*[height<=1920]+ba/b',
     '--merge-output-format', 'mp4', '--remux-video', 'mp4', '-o', join(dir, 'video.%(ext)s'), '--', url]);
   const seconds = Number(await tool('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video]));
   const every = Math.max(1, Math.ceil(seconds / 300)); // at most 300 frames
-  await tool('ffmpeg', ['-v', 'error', '-i', video, '-vf', `fps=1/${every},scale=320:-2,tile=5x2`, join(dir, 'frames-%02d.jpg')]);
+  await tool('ffmpeg', ['-v', 'error', '-i', video, '-vf', `fps=1/${every},scale=320:-2,tile=5x2`, '-frames:v', '30', join(dir, 'frames-%02d.jpg')]);
   return `video: ${video}\nlength: ${Math.round(seconds)} s\nframes: ${join(dir, 'frames-*.jpg')} (one every ${every} s, left to right, top to bottom)`;
 }
 

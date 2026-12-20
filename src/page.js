@@ -65,7 +65,11 @@ export function install() {
     return [...kids(node)].map(flatText).join('');
   }
 
+  // what is inside belongs to another site: never click into it
+  const isFrame = (el) => /^(I?FRAME|OBJECT|EMBED)$/i.test(tagName(el));
+
   function interactive(el) {
+    if (isFrame(el)) return false;
     if (tagName(el) === 'FORM') return false;
     if (el.tagName === 'INPUT') return el.type !== 'hidden';
     // a label matters only when it stands in for a control that is hidden
@@ -253,6 +257,7 @@ export function install() {
 
   /** What a click landing on `hit` would activate: el itself, or the thing in its way. */
   function activated(hit, el) {
+    if (nodeType(hit) === 1 && isFrame(hit)) return hit;
     for (let p = hit; p; p = up(p)) {
       if (p === el) return el;
       if (nodeType(p) !== 1) continue;
@@ -356,8 +361,9 @@ export function install() {
     throw new Error(`element ${n} cannot be clicked, ${blocker ? `it is covered by ${labelOf(blocker)}` : 'it is outside the window'}`);
   }
 
-  /** Where element n is, as [left, top, width, height] in fractions of the window, for the approval screenshot. */
+  /** Where element n is, as [left, top, width, height] in fractions of the window, for the approval screenshot; null for a hidden file input. */
   async function mark(n) {
+    if (isFile(get(n)) && !visible(get(n))) return null;
     if (framesOf(get(n)).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, nodgate cannot show it for approval`);
     await show(get(n));
     const el = get(n);
@@ -367,13 +373,11 @@ export function install() {
     return [(dx + r.left) / innerWidth, (dy + r.top) / innerHeight, r.width / innerWidth, r.height / innerHeight];
   }
 
-  /** The label a person must approve before a click; null for text fields and plain links to another page. */
+  /** The label a person must approve before a click; null for text fields. */
   function approval(n) {
     const el = get(n);
-    const page = (url) => url.split('#')[0];
-    const link = el.tagName === 'A' && roleOf(el) === 'link' && /^https?:$/.test(el.protocol)
-      && page(el.href) !== page(el.ownerDocument.URL);
-    return link || isTextField(el) ? null : labelOf(el);
+    const field = isTextField(el) && !el.readOnly && /^(textbox|searchbox|combobox|spinbutton)$/.test(roleOf(el));
+    return field ? null : labelOf(el);
   }
 
   /** After the mouse has moved to x,y: checks that el is still there, and guards the press. */

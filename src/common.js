@@ -21,7 +21,7 @@ export const KEYS = {
 
 // Page text is untrusted: drop control, text-direction and invisible characters before the terminal sees them.
 export const clean = (s) => s.replace(/\t/g, ' ')
-  .replace(/(?!\n)\p{Cc}|[\u061c\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '')
+  .replace(/(?!\n)\p{Cc}|[\u00ad\u034f\u061c\u115f\u1160\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\u3164\ufe00-\ufe0e\ufeff\uffa0\u{e0000}-\u{e01ef}]/gu, '')
   // the zero-width joiner stays only inside emoji like the family one
   .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d|\u200d(?!\p{Extended_Pictographic})/gu, '');
 

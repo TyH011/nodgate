@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { approvalPage } from './approval.js';
@@ -23,6 +23,7 @@ let leaving; // session that may leave a page despite a beforeunload dialog
 let chrome, chromeExit, cdp, stopping;
 
 const hostOf = (url) => URL.parse(url)?.host;
+const OWN_SITES = Object.values(SITES).map(hostOf);
 const squash = (s) => s.replace(/\s+/g, ' ').trim();
 
 function onEvent(method, params, session) {
@@ -39,7 +40,7 @@ function onEvent(method, params, session) {
   else if (method === 'Page.javascriptDialogOpening') {
     const leave = params.type === 'beforeunload' && (stopping || leaving === session);
     if (dialogs.length < 10) {
-      dialogs.push(`dialog ${leave ? 'accepted, left the page' : params.type === 'beforeunload' ? 'dismissed, stayed on the page' : 'dismissed'} (${params.type}): ${squash(params.message.slice(0, 500))}`);
+      dialogs.push(`dialog ${leave ? 'accepted, left the page' : params.type === 'beforeunload' ? 'dismissed, stayed on the page' : 'dismissed'} (${params.type})${tab.id === current ? '' : ` in another tab, ${hostOf(tab.url) || 'about:blank'}`}: ${squash(params.message.slice(0, 500))}`);
     }
     cdp.send('Page.handleJavaScriptDialog', { accept: leave }, session).catch(() => {});
   } else if (method === 'Page.frameNavigated' && !params.frame.parentId) {
@@ -158,11 +159,23 @@ async function kept(tab, n, value, done) {
   return done;
 }
 
+/** Refuses a point where a frame of another site would get the click. The page script cannot see into closed shadow roots, Chrome can. */
+async function noFrameAt(tab, n, x, y) {
+  const { cssVisualViewport: v } = await cdp.send('Page.getLayoutMetrics', {}, tab.session);
+  const { backendNodeId } = await cdp.send('DOM.getNodeForLocation', { x: Math.floor(x + v.pageX), y: Math.floor(y + v.pageY) }, tab.session);
+  const { node } = await cdp.send('DOM.describeNode', { backendNodeId }, tab.session);
+  if (!/^(I?FRAME|OBJECT|EMBED)$/i.test(node.nodeName)) return;
+  await release(tab);
+  throw new Error(`element ${n} was not clicked, a frame of another site covers it`);
+}
+
 /** Asks the person about an action, in a window that no nodgate command can reach. Throws `undone` and the reason unless they allow it. */
 async function approve(tab, n, verb, label, undone) {
-  const host = URL.parse(tab.url)?.hostname;
-  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(host)) return;
-  const key = `${host} ${label}`;
+  const { hostname, origin } = URL.parse(tab.url) || {};
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname)) return;
+  const key = `${origin} ${label}`;
+  // no name, or only the start of one, could be another button next time; a file can have other content
+  const canRemember = entry.command !== 'upload' && !/ ""$|\(cut\)"/.test(label);
   const allowed = existsSync(p.allowed) ? JSON.parse(readFileSync(p.allowed, 'utf8')) : [];
   if (allowed.includes(key)) {
     entry.approval = 'remembered';
@@ -179,7 +192,7 @@ async function approve(tab, n, verb, label, undone) {
   let answer;
   try {
     await cdp.send('Page.setDocumentContent',
-      { frameId: ask.frame, html: approvalPage(host, verb, label, !label.endsWith(' ""'), data, box) }, ask.session);
+      { frameId: ask.frame, html: approvalPage(origin, verb, label, canRemember, data, box) }, ask.session);
     await front(ask);
     while (!answer && !caller.destroyed && Date.now() < end) {
       await sleep(200);
@@ -273,6 +286,7 @@ const commands = {
     const mouse = (type, rest) => cdp.send('Input.dispatchMouseEvent', { type, x, y, ...rest }, tab.session);
     await mouse('mouseMoved');
     await onElement(tab, 'aim', [n, x, y]); // hovering may have moved something under the mouse
+    await noFrameAt(tab, n, x, y);
     let guard;
     try {
       await mouse('mousePressed', { button: 'left', clickCount: 1 });
@@ -280,7 +294,7 @@ const commands = {
     } finally {
       guard = await release(tab);
     }
-    if (guard && (!guard.seen.length || /down$/.test(guard.bad))) throw new Error(`element ${n} was not clicked, something covered it at the last moment`);
+    if (guard && (!guard.seen.length || /down$/.test(guard.bad))) throw new Error(`element ${n} was not clicked, something covered it at the last moment and may have got the click; look at the page before trying again`);
     if (guard?.bad) throw new Error(`element ${n} got the mouse press but not the full click, the page moved or covered it; the press may already have worked, run: nodgate read before trying again`);
     await settle(tab);
     return `clicked [${n}] ${label}`;
@@ -374,6 +388,14 @@ const commands = {
     if (!stat) throw new Error(`no such file: ${file}`);
     if (!stat.isFile()) throw new Error(`not a regular file: ${file}`);
     accessSync(file, constants.R_OK);
+    const real = realpathSync(file);
+    if (real.startsWith(p.home + sep) && ![p.shots, p.watched].some((dir) => real.startsWith(dir + sep))) {
+      throw new Error('nodgate does not give away its own files, they hold your logins');
+    }
+    await onElement(tab, 'fileInput', [n], false); // fails before anyone is asked
+    if (!OWN_SITES.includes(hostOf(tab.url))) {
+      await approve(tab, n, 'do', `give the file ${real} to ${entry.target}`, `element ${n} did not get the file`);
+    }
     const objectId = await onElement(tab, 'fileInput', [n], false);
     await cdp.send('DOM.setFileInputFiles', { objectId, files: [file] }, tab.session);
     await settle(tab);
@@ -388,7 +410,11 @@ const commands = {
       mkdirSync(p.shots, { recursive: true });
       path = join(p.shots, `${new Date().toISOString().replaceAll(':', '-')}.png`);
     }
-    writeFileSync(path, Buffer.from(data, 'base64'));
+    try {
+      writeFileSync(path, Buffer.from(data, 'base64'), { flag: 'wx' });
+    } catch (e) {
+      throw e.code === 'EEXIST' ? new Error(`the file already exists: ${path}`) : e;
+    }
     return path;
   },
 };
