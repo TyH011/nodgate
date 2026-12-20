@@ -7,6 +7,6 @@
   "type": "module",
   "bin": { "nodgate": "bin/nodgate.js" },
   "engines": { "node": ">=22.2" },
-  "os": ["linux"],
+  "os": ["linux", "darwin", "win32"],
   "scripts": { "test": "node --test" }
 }
