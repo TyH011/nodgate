@@ -68,7 +68,8 @@ export function needDisplay() {
 // GNOME ignores an entry whose program is not found, and `nodgate` may not be on PATH
 const quote = (s) => `"${s.replace(/["`$\\]/g, '\\$&')}"`;
 
-/** Lets the desktop show nodgate's window with its own name and icon. Hidden from the app menu. */
+/** Lets the desktop show nodgate's window with its own name and icon. Hidden from the app menu. GNOME Shell may not
+ * find a new icon by its theme name, so the entry gives the file. */
 export function desktopEntry() {
   const share = process.env.XDG_DATA_HOME || join(homedir(), '.local/share');
   const icons = join(share, 'icons/hicolor/scalable/apps');
@@ -79,7 +80,7 @@ export function desktopEntry() {
 Type=Application
 Name=Nodgate
 Comment=The browser your AI agent drives, with your approval
-Icon=nodgate
+Icon=${join(icons, 'nodgate.svg')}
 Exec=${[process.execPath, fileURLToPath(new URL('../bin/nodgate.js', import.meta.url))].map(quote).join(' ')} start
 StartupWMClass=nodgate
 NoDisplay=true
