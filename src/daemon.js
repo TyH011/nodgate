@@ -188,7 +188,7 @@ const commands = {
 
   async read(...flags) {
     const tab = currentTab();
-    const { title, url, text, elements, notes } = await inPage(tab, 'read');
+    const { title, url, text, elements, links, notes } = await inPage(tab, 'read');
     const before = new Map(); // line of the last read -> how many times it was there
     for (const line of tab.lines) before.set(line, (before.get(line) || 0) + 1);
     const isNew = (line) => {
@@ -201,6 +201,7 @@ const commands = {
     tab.lines = all;
     let shown = flags.includes('--new') ? all.filter(isNew) : all;
     if (flags.includes('--buttons')) shown = shown.filter((line) => !line.startsWith('| '));
+    if (flags.includes('--links')) shown = shown.map((line) => (Object.hasOwn(links, line) ? `${line} href=${links[line]}` : line));
     if (flags.includes('--new')) {
       const gone = [...before.values()].reduce((sum, n) => sum + Math.max(n, 0), 0);
       shown.push(`(${shown.length ? '' : 'nothing new, '}${gone} lines gone or changed since the last read)`);

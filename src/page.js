@@ -124,6 +124,7 @@ export function install() {
     const before = new Map([...refs].map(([n, { el, id }]) => [el, { n, id }]));
     refs = new Map();
     const elements = [];
+    const links = {}; // element line -> address
     const notes = [];
     const text = [];
     let textRoom = MAX_TEXT;
@@ -147,6 +148,7 @@ export function install() {
       const line = `[${n}] ${label} ${stateOf(el)}`.trim();
       refs.set(n, { el, id });
       elements.push(line);
+      if (el.tagName === 'A' && el.href) links[line] = quote(oneLine(el.href));
       elementRoom -= line.length;
     }
 
@@ -187,7 +189,7 @@ export function install() {
     walk(docElement(document), false, false);
     if (cutElements) notes.push(`(cut) ${cutElements} more elements`);
     if (broken) notes.push(`(${broken} elements could not be read)`);
-    return { ...info(), elements, notes, text: text.join('').split('\n').map(oneLine).filter(Boolean) };
+    return { ...info(), elements, links, notes, text: text.join('').split('\n').map(oneLine).filter(Boolean) };
   }
 
   const info = () => ({ title: cut(oneLine(docTitle(document)), 500), url: cut(location.href, 4000) });

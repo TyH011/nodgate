@@ -28,6 +28,7 @@ sb start
 | `sb read` | elements as `[n] role "name"` and their state, then page text (lines starting with `\|`) |
 | `sb read --new` | only the lines that are new since the last read of that tab, for example after a click |
 | `sb read --buttons` | without the page text; works together with `--new` |
+| `sb read --links` | also prints the address of each link |
 | `sb click <n>` | clicks element n, after you allow it (see below) |
 | `sb type <n> <text>` | replaces the text of field n; `""` clears it |
 | `sb upload <n> <file>` | gives a file to file input n |

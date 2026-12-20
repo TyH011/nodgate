@@ -47,7 +47,7 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
   Known limit: a list that reuses a row without changing the URL or the label is not detected.
 - An unchanged element keeps its number in the next read; numbers are never reused within a document. So
   numbers stay usable after `read --new`, which prints only new lines and counts the ones that are gone.
-  `read --buttons` leaves out page text.
+  `read --buttons` leaves out page text, `read --links` adds the quoted address of each link.
 - Never act on a different element. `click` fails if something else covers the target; it checks
   again after moving the mouse and before pressing. It refuses elements in scaled or transformed
   iframes, and `<select>`. `type` checks before every step that the target still has focus and is not a
