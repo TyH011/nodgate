@@ -25,4 +25,12 @@ jobs:
       # the runners come with Google Chrome; the watch tests skip without ffmpeg and yt-dlp
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg yt-dlp
+      # shows the daemon's own log, which the tests delete with their temp folders
+      - name: start, open and stop once
+        timeout-minutes: 3
+        run: |
+          export NODGATE_HOME="$HOME/nodgate-smoke" NODGATE_HEADLESS=1
+          s=0; node bin/nodgate.js start && node bin/nodgate.js open https://example.com && node bin/nodgate.js stop || s=1
+          cat "$NODGATE_HOME/daemon.log" || true
+          exit $s
       - run: npm test

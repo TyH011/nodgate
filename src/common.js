@@ -37,13 +37,14 @@ export function dataDir(platform, env, home) {
 
 export function paths() {
   const dir = resolve(dataDir(process.platform, process.env, homedir()));
-  // Windows has no chmod: a folder outside the user's own is often writable by other users
-  if (process.platform === 'win32' && !`${dir.toLowerCase()}\\`.startsWith(`${homedir().toLowerCase()}\\`)) {
-    throw new Error(`on Windows the data folder must be inside your user folder (${homedir()}): ${dir}`);
-  }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700); // on Windows this only clears the read-only bit; %LOCALAPPDATA% is private to the user
   const home = realpathSync(dir);
+  // Windows has no chmod: a folder outside the user's own is often writable by other users.
+  // .native: long names on both sides, a temp path may read C:\\Users\\RUNNER~1
+  if (process.platform === 'win32' && !`${realpathSync.native(dir).toLowerCase()}\\`.startsWith(`${realpathSync.native(homedir()).toLowerCase()}\\`)) {
+    throw new Error(`on Windows the data folder must be inside your user folder (${homedir()}): ${dir}`);
+  }
   // on Windows the daemon listens on a named pipe, and this file holds the pipe's key
   const sock = join(home, process.platform === 'win32' ? 'nodgate.key' : 'nodgate.sock');
   const max = process.platform === 'darwin' ? 103 : 107; // sun_path without its NUL
