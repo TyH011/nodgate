@@ -40,6 +40,8 @@ Object.assign(pages, {
   '/trap-button': trap('div', 'role="button" aria-label="Trap"'),
   '/trap-closed': `<title>Trap</title><div style="height:1500px"></div><div id="t" contenteditable aria-label="Trap" style="width:400px;height:200px"><span id="h" style="display:block;width:400px;height:200px"></span></div><div style="height:1500px"></div>
     <script>h.attachShadow({ mode: 'closed' }).innerHTML = '<iframe src="http://victim.test/victim" style="opacity:0.01;width:400px;height:200px;border:0"></iframe>';</script>`,
+  '/trap-same-site': `<title>Trap</title><div contenteditable aria-label="Trap" style="width:400px;height:200px"><span id="h" style="display:block;width:400px;height:200px"></span></div>
+    <script>h.attachShadow({ mode: 'closed' }).innerHTML = '<iframe src="http://a.site.test/victim" style="opacity:0.01;width:400px;height:200px;border:0"></iframe>';</script>`,
   '/disguised': `<title>Disguised</title><input readonly role="button" aria-label="Delete account" onclick="log({ev:'click', id:'input'})">
     <div contenteditable role="button" aria-label="Post" onclick="log({ev:'click', id:'editor'})">Post</div>
     <a href="/other" onclick="event.preventDefault(); log({ev:'click', id:'link'})">Publish now</a>`,
@@ -52,7 +54,7 @@ let web, box;
 
 before(async () => {
   web = await serve(pages);
-  box = sandbox({ 'localhost.site.test': new URL(web.url).port, '127.0.0.1.site.test': new URL(web.url).port, 'site.test': new URL(web.url).port, 'victim.test': new URL(web.url).port }, '--remote-debugging-port=0');
+  box = sandbox({ 'a.site.test': new URL(web.url).port, 'b.site.test': new URL(web.url).port, 'localhost.site.test': new URL(web.url).port, '127.0.0.1.site.test': new URL(web.url).port, 'site.test': new URL(web.url).port, 'victim.test': new URL(web.url).port }, '--remote-debugging-port=0');
   await box.ok(['start']);
 });
 after(async () => { await box?.cleanup(); web?.close(); });
@@ -359,6 +361,15 @@ test('a click never lands in a frame of another site, not even one in a closed s
     const r = await box.nodgate(['click', n], { timeout: 15_000 });
     assertRefused(r, page === '/trap-closed' ? /frame of another site/ : /cannot be clicked, it is covered/);
   }
+  await box.ok(['read']);
+  assert.deepEqual(clicks(), []);
+});
+
+test('a click never lands in a frame of another address on the same site', async () => {
+  await box.ok(['open', 'http://b.site.test/trap-same-site']);
+  await new Promise((r) => setTimeout(r, 500)); // the frame loads
+  const { n } = elements((await box.ok(['read'])).out).find((e) => e.name.startsWith('Trap'));
+  assertRefused(await box.nodgate(['click', n], { timeout: 15_000 }), /frame of another site/);
   await box.ok(['read']);
   assert.deepEqual(clicks(), []);
 });

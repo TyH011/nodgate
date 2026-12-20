@@ -180,9 +180,12 @@ async function kept(tab, n, value, done) {
 /** Refuses a point where a frame of another site would get the click. The page script cannot see into closed shadow roots, Chrome can. */
 async function noFrameAt(tab, n, x, y) {
   const { cssVisualViewport: v } = await cdp.send('Page.getLayoutMetrics', {}, tab.session);
-  const { backendNodeId } = await cdp.send('DOM.getNodeForLocation', { x: Math.floor(x + v.pageX), y: Math.floor(y + v.pageY) }, tab.session);
+  const { backendNodeId, frameId } = await cdp.send('DOM.getNodeForLocation', { x: Math.floor(x + v.pageX), y: Math.floor(y + v.pageY) }, tab.session);
   const { node } = await cdp.send('DOM.describeNode', { backendNodeId }, tab.session);
-  if (!/^(I?FRAME|OBJECT|EMBED)$/i.test(node.nodeName)) return;
+  // a frame of the same site runs in the same process, so Chrome names the node inside it, not the frame
+  const { frameTree } = await cdp.send('Page.getFrameTree', {}, tab.session);
+  const originOf = (t) => (t.frame.id === frameId ? t.frame.securityOrigin : (t.childFrames || []).map(originOf).find(Boolean));
+  if (!/^(I?FRAME|OBJECT|EMBED)$/i.test(node.nodeName) && originOf(frameTree) === frameTree.frame.securityOrigin) return;
   await release(tab);
   throw new Error(`element ${n} was not clicked, a frame of another site covers it`);
 }
