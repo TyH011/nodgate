@@ -59,6 +59,8 @@ export function sandbox(sites = {}, flags = '') {
     'MAP * ~NOTFOUND', 'EXCLUDE 127.0.0.1', 'EXCLUDE localhost',
   ].join(', ');
   const win = process.platform === 'win32';
+  // the fake HOME has no Keychain, so Chrome on macOS would wait for one
+  if (process.platform === 'darwin') flags = `--use-mock-keychain ${flags}`;
   const chrome = win ? realChrome() : script(path.join(root, 'chrome'),
     `exec '${realChrome()}' '--host-resolver-rules=${rules}' --ignore-certificate-errors ${flags} "$@"`);
 

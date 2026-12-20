@@ -38,5 +38,4 @@ jobs:
         timeout-minutes: 4
         continue-on-error: true
         run: node --test --test-reporter=tap --test-name-pattern='open prints title' test/commands.test.js 2>&1 | grep -vE '^\s+(at |file:)' | head -150
-      - if: runner.os != 'macOS'
-        run: npm test
+      - run: npm test
