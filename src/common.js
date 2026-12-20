@@ -79,7 +79,8 @@ export function findChrome() {
 export function chromeArgs(profile, ...rest) {
   // --class: the Linux desktop shows the window as Nodgate, not as another Google Chrome
   return [`--user-data-dir=${profile}`, ...(process.platform === 'linux' ? ['--class=nodgate'] : []), '--no-first-run', '--no-default-browser-check',
-    ...(process.env.NODGATE_HEADLESS === '1' ? ['--headless=new'] : []), ...rest];
+    ...(process.env.NODGATE_HEADLESS === '1' ? ['--headless=new'] : []),
+    ...JSON.parse(process.env.NODGATE_TEST_FLAGS || '[]'), ...rest]; // for tests on Windows, which cannot wrap Chrome in a script
 }
 
 /** Throws if Chrome could not make its profile folder: it runs anyway, but forgets every login. */

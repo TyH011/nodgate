@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { assertError, assertRefused, pick, procs, sandbox, script, serve, waitFor } from './helpers';
+import { SH, assertError, assertRefused, pick, procs, sandbox, script, serve, waitFor } from './helpers';
 
 const pages = {
   '/plain': '<title>Plain</title><p>plain page</p>',
@@ -101,16 +101,16 @@ test('a damaged list of allowed buttons stops the click and names the file', asy
   assert.equal(web.log.filter((l) => l.ev === 'click').length, 1); // the one of the crash test
 });
 
-test('watch reports a tool that was killed', async () => {
+test('watch reports a tool that was killed', SH, async () => {
   const bin = path.join(box.root, 'killed');
   fs.mkdirSync(bin);
   script(path.join(bin, 'yt-dlp'), 'kill -9 $$');
-  assertError(await box.nodgate(['watch', 'http://127.0.0.1:9/'], { env: { PATH: `${bin}:${process.env.PATH}` } }), /yt-dlp failed: SIGKILL/);
+  assertError(await box.nodgate(['watch', 'http://127.0.0.1:9/'], { env: { PATH: `${bin}${path.delimiter}${process.env.PATH}` } }), /yt-dlp failed: SIGKILL/);
 });
 
-test('without a display, or with a Chrome that cannot write its profile, the message says so', async () => {
+test('without a display, or with a Chrome that cannot write its profile, the message says so', SH, async () => {
   const other = { NODGATE_HOME: path.join(box.root, 'other') };
-  for (const cmd of ['start', 'login']) {
+  for (const cmd of process.platform === 'linux' ? ['start', 'login'] : []) { // only Linux can lack a display
     assertError(await box.nodgate([cmd], { env: { ...other, NODGATE_HEADLESS: undefined, DISPLAY: undefined, WAYLAND_DISPLAY: undefined } }), /no display found/);
   }
   const snap = script(path.join(box.root, 'snap'), 'exit 0');

@@ -420,7 +420,7 @@ test('a file goes to an unknown site only after the user allows it', async () =>
   assert.equal((await web.logged('the file', (l) => l.ev === 'file')).t, 'secret');
 });
 
-test('nodgate never gives away its own files, also not through a link', async () => {
+test('nodgate never gives away its own files, also not through a link', { skip: process.platform === 'win32' && 'links need admin rights on Windows' }, async () => {
   const link = path.join(box.work, 'innocent.txt');
   fs.symlinkSync(path.join(box.home, 'log.jsonl'), link);
   const { n } = pick(await read('/file'), 'Pick');

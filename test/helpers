@@ -1,7 +1,7 @@
 // No .js extension on purpose: `node --test` runs every .js file under test/ as a test.
 // Shared helpers for the black-box tests. Nothing here imports the implementation.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -23,14 +23,19 @@ export async function waitFor(what, fn, ms = 10_000) {
 
 function realChrome() {
   if (process.env.NODGATE_CHROME) return process.env.NODGATE_CHROME;
-  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
-    for (const dir of (process.env.PATH ?? '').split(':')) {
-      const file = path.join(dir, name);
-      if (fs.existsSync(file)) return file;
-    }
-  }
-  throw new Error('these tests need Chrome or Chromium');
+  const files = {
+    darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'],
+    win32: [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean)
+      .map((dir) => path.join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe')),
+  }[process.platform] ?? ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
+    .flatMap((name) => (process.env.PATH ?? '').split(path.delimiter).map((dir) => path.join(dir, name)));
+  const file = files.find((f) => fs.existsSync(f));
+  if (!file) throw new Error('these tests need Chrome or Chromium');
+  return file;
 }
+
+// Tests that run a shell script as a program; Windows runs no script without a shell.
+export const SH = { skip: process.platform === 'win32' && 'needs sh scripts as programs' };
 
 export function script(file, body) {
   fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
@@ -52,10 +57,13 @@ export function sandbox(sites = {}, flags = '') {
     ...Object.entries(sites).map(([host, port]) => `MAP ${host} 127.0.0.1:${port}`),
     'MAP * ~NOTFOUND', 'EXCLUDE 127.0.0.1', 'EXCLUDE localhost',
   ].join(', ');
-  const chrome = script(path.join(root, 'chrome'),
+  const win = process.platform === 'win32';
+  const chrome = win ? realChrome() : script(path.join(root, 'chrome'),
     `exec '${realChrome()}' '--host-resolver-rules=${rules}' --ignore-certificate-errors ${flags} "$@"`);
 
   const env = { ...process.env, HOME: fakeHome, NODGATE_HOME: home, NODGATE_HEADLESS: '1', NODGATE_CHROME: chrome };
+  // the same flags; Chrome itself must carry the temp path, so the clean-up finds it
+  if (win) env.NODGATE_TEST_FLAGS = JSON.stringify([`--host-resolver-rules=${rules}`, '--ignore-certificate-errors', ...flags.split(' ').filter(Boolean)]);
   delete env.XDG_DATA_HOME;
   delete env.NODE_TEST_CONTEXT;
 
@@ -63,6 +71,8 @@ export function sandbox(sites = {}, flags = '') {
   // that keeps the caller's stdout open shows up as a timeout.
   function nodgate(args, { timeout = 45_000, cwd = work, env: extra = {}, bin = SB } = {}) {
     const childEnv = { ...env, ...extra };
+    // Windows names it Path, and a second PATH would not replace it
+    if (process.platform === 'win32' && 'PATH' in extra) for (const k of Object.keys(env)) if (/^path$/i.test(k) && k !== 'PATH') delete childEnv[k];
     for (const k of Object.keys(childEnv)) if (childEnv[k] === undefined) delete childEnv[k];
     const child = spawn(process.execPath, [bin, ...args], { cwd, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
@@ -103,7 +113,7 @@ export function sandbox(sites = {}, flags = '') {
 
   async function cleanup() {
     try {
-      if (fs.existsSync(path.join(home, 'nodgate.sock'))) await nodgate(['stop'], { timeout: 15_000 });
+      if (['nodgate.sock', 'nodgate.key'].some((f) => fs.existsSync(path.join(home, f)))) await nodgate(['stop'], { timeout: 15_000 });
     } catch {} finally {
       kill();
       await waitFor('temp processes to be gone', () => { kill(); return procs(root).length === 0; });
@@ -146,22 +156,35 @@ export function pick(out, name, role) {
   return found[0];
 }
 
-// ---- /proc: only processes that carry this sandbox's temp path, and their descendants ----
+// ---- processes: only those that carry this sandbox's temp path, and their descendants ----
 
 const slurp = (f) => { try { return fs.readFileSync(f, 'latin1'); } catch { return ''; } };
 
-export function procs(root) {
-  const all = [];
-  for (const d of fs.readdirSync('/proc')) {
-    if (!/^\d+$/.test(d) || Number(d) === process.pid) continue;
-    const stat = slurp(`/proc/${d}/stat`);
-    if (!stat) continue;
-    const [state, ppid] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-    if (state === 'Z' || state === 'X') continue;
-    const cmd = slurp(`/proc/${d}/cmdline`);
-    all.push({ pid: Number(d), ppid: Number(ppid), cmd, mine: cmd.includes(root) || slurp(`/proc/${d}/environ`).includes(root) });
+// [pid, ppid, state, command line, environment or ''] of every process; Windows shows no environment.
+function allProcs() {
+  if (process.platform === 'linux') {
+    return fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).flatMap((d) => {
+      const stat = slurp(`/proc/${d}/stat`);
+      if (!stat) return [];
+      const [state, ppid] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      return [[Number(d), Number(ppid), state, slurp(`/proc/${d}/cmdline`), slurp(`/proc/${d}/environ`)]];
+    });
   }
+  const out = process.platform === 'win32'
+    ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) R $($_.CommandLine)" }'], { encoding: 'utf8', maxBuffer: 64 << 20 })
+    : execFileSync('ps', ['-Eaxww', '-o', 'pid=,ppid=,stat=,command='], { encoding: 'utf8', maxBuffer: 64 << 20 }); // -E: with the environment
+  return out.split(/\r?\n/).flatMap((line) => {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S)\S*\s?(.*)$/.exec(line);
+    return m ? [[Number(m[1]), Number(m[2]), m[3], m[4], '']] : [];
+  });
+}
+
+export function procs(root) {
+  const all = allProcs().filter(([pid, , state]) => pid !== process.pid && state !== 'Z' && state !== 'X')
+    .map(([pid, ppid, , cmd, env]) => ({ pid, ppid, cmd, mine: cmd.includes(root) || env.includes(root) }));
   const mine = new Set(all.filter((p) => p.mine).map((p) => p.pid));
+  // without the environment, the daemon is known only as the parent of our Chrome
+  for (const p of all) if (all.some((c) => c.ppid === p.pid && mine.has(c.pid)) && p.cmd.includes('daemon.js')) mine.add(p.pid);
   for (let size = -1; size !== mine.size;) {
     size = mine.size;
     for (const p of all) if (mine.has(p.ppid)) mine.add(p.pid);
@@ -173,6 +196,7 @@ export function procs(root) {
 export const browsers = (box) => procs(box.root).filter((p) =>
   p.cmd.includes(`--user-data-dir=${box.profile}`) && !p.cmd.includes('--type='));
 
+// Linux only: reads /proc.
 export function tcpListeners(pid) {
   const listening = new Set();
   for (const f of ['/proc/net/tcp', '/proc/net/tcp6']) {

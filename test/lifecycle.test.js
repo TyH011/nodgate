@@ -76,6 +76,7 @@ test('start returns once the daemon answers, with private files', async () => {
   await box.ok(['start']);
   const r = await box.ok(['status']);
   assert.match(r.out, /^running\b/);
+  if (process.platform === 'win32') return assert.ok(fs.existsSync(path.join(box.home, 'nodgate.key'))); // Windows has no modes
   assert.equal(mode(box.home), 0o700);
   assert.ok(fs.statSync(sock()).isSocket());
   assert.equal(mode(sock()), 0o600);
@@ -87,9 +88,11 @@ test('Chrome runs on a pipe, with no TCP debugging port and no disguise', () => 
   assert.match(chrome.cmd, /--remote-debugging-pipe/);
   assert.match(chrome.cmd, /--headless=new/);
   assert.doesNotMatch(chrome.cmd, /--remote-debugging-(port|address)|--user-agent|--disable-blink-features/);
-  assert.ok(tcpListeners(process.pid) > 0, 'control: the check must see our own fixture server');
-  assert.equal(tcpListeners(chrome.pid), 0);
-  assert.equal(tcpListeners(daemonPid()), 0);
+  if (process.platform === 'linux') { // the listeners come from /proc
+    assert.ok(tcpListeners(process.pid) > 0, 'control: the check must see our own fixture server');
+    assert.equal(tcpListeners(chrome.pid), 0);
+    assert.equal(tcpListeners(daemonPid()), 0);
+  }
   assert.equal(fs.existsSync(path.join(box.profile, 'DevToolsActivePort')), false);
 });
 
@@ -101,7 +104,7 @@ test('a second start, or a login, is refused while running and does no harm', as
   assert.match((await box.ok(['open', `${web.url}/plain`])).out, /Plain/);
 });
 
-test('garbage or a silent client on the socket does not stop the daemon', async () => {
+test('garbage or a silent client on the socket does not stop the daemon', { skip: process.platform === 'win32' && 'the pipe name comes from the key; platform.test.js covers the pipe' }, async () => {
   const silent = net.connect(sock()).on('error', () => {});
   const noisy = net.connect(sock()).on('error', () => {});
   await new Promise((r) => noisy.once('connect', r));
@@ -169,7 +172,7 @@ test('when Chrome is closed, the daemon exits and removes the socket', async () 
   assert.equal((await box.nodgate(['status'])).code, 1);
 });
 
-test('start and login are refused while another Chrome has the profile', async () => {
+test('start and login are refused while another Chrome has the profile', { skip: process.platform === 'win32' && 'reads the SingletonLock symlink' }, async () => {
   await waitFor('old Chrome to exit', () => procs(box.root).length === 0);
   const other = spawn(box.chrome, [`--user-data-dir=${box.profile}`, '--headless=new', '--no-first-run', 'about:blank'],
     { env: box.env, stdio: 'ignore' });
@@ -206,7 +209,7 @@ test('stop is not held up by a page that asks before leaving', async () => {
   await waitFor('all processes to exit', () => procs(box.root).length === 0);
 });
 
-test('stop says so when Chrome had to be killed', async () => {
+test('stop says so when Chrome had to be killed', { skip: process.platform === 'win32' && 'needs SIGSTOP' }, async () => {
   await box.ok(['start']);
   process.kill(onlyBrowser().pid, 'SIGSTOP'); // frozen: it cannot close cleanly
   const r = await box.nodgate(['stop']);

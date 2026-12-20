@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { SB, assertError, sandbox, script, waitFor } from './helpers';
+import { SB, SH, assertError, sandbox, script, waitFor } from './helpers';
 
 const box = sandbox();
 after(() => box.cleanup());
@@ -39,7 +39,7 @@ test('status without a daemon prints "not running" and exits 1', async () => {
   assert.match(r.out, /^not running\b/);
 });
 
-test('works when run through a symlink, as npm installs it', async () => {
+test('works when run through a symlink, as npm installs it', { skip: process.platform === 'win32' && 'npm makes a .cmd file there, not a link' }, async () => {
   const link = path.join(box.root, 'nodgate');
   fs.symlinkSync(SB, link);
   const r = await box.nodgate(['status'], { bin: link });
@@ -72,7 +72,7 @@ test('page commands without a daemon fail with exit 1', async () => {
   }
 });
 
-test('login: our profile, one tab per site, no debugging or automation flags, waits for Chrome', async () => {
+test('login: our profile, one tab per site, no debugging or automation flags, waits for Chrome', SH, async () => {
   const args = await login();
   assert.deepEqual(args.filter((a) => a.startsWith('--user-data-dir')), [`--user-data-dir=${box.profile}`]);
   assert.deepEqual(args.filter((a) => !a.startsWith('-')).map((u) => u.replace(/\/$/, '')).sort(), [
@@ -81,7 +81,8 @@ test('login: our profile, one tab per site, no debugging or automation flags, wa
   const forbidden = /remote-debugging|automation|headless|blink-features|user-agent|webdriver|load-extension|no-sandbox|test-type/i;
   assert.deepEqual(args.filter((a) => forbidden.test(a)), []);
   assert.equal(fs.statSync(box.home).mode & 0o777, 0o700);
-  assert.ok(args.includes('--class=nodgate'));
+  assert.equal(args.includes('--class=nodgate'), process.platform === 'linux');
+  if (process.platform !== 'linux') return; // the desktop entry is for Linux desktops
   // the desktop finds the window's name and icon through these two files
   const share = path.join(box.fakeHome, '.local/share');
   assert.match(fs.readFileSync(path.join(share, 'applications/nodgate.desktop'), 'utf8'), /^Name=Nodgate$[^]*^Icon=\/.+\/icons\/hicolor\/scalable\/apps\/nodgate\.svg$[^]*^StartupWMClass=nodgate$/m);
@@ -89,7 +90,7 @@ test('login: our profile, one tab per site, no debugging or automation flags, wa
   assert.match(fs.readFileSync(path.join(share, 'applications/nodgate.desktop'), 'utf8'), /^Exec="\/[^"]+" "\/[^"]+\/bin\/nodgate\.js" start$/m);
 });
 
-test('data dir defaults to XDG_DATA_HOME, then ~/.local/share', async () => {
+test('data dir defaults to XDG_DATA_HOME, then ~/.local/share', { skip: process.platform !== 'linux' && 'Linux paths; platform.test.js checks the others' }, async () => {
   const xdg = path.join(box.root, 'xdg');
   for (const [env, dir] of [
     [{ NODGATE_HOME: undefined, XDG_DATA_HOME: xdg }, path.join(xdg, 'nodgate')],
@@ -101,11 +102,11 @@ test('data dir defaults to XDG_DATA_HOME, then ~/.local/share', async () => {
 });
 
 test('start fails with exit 1, and leaves nothing running, when Chrome is missing or dies', async () => {
-  const dies = script(path.join(box.root, 'dies'), 'exit 3');
   for (const env of [
     { NODGATE_CHROME: path.join(box.root, 'no-such-chrome') },
-    { NODGATE_CHROME: dies },
-    { NODGATE_CHROME: undefined, PATH: path.join(box.root, 'empty') },
+    // Windows runs no sh script; elsewhere than Linux Chrome is found without PATH
+    ...process.platform === 'win32' ? [] : [{ NODGATE_CHROME: script(path.join(box.root, 'dies'), 'exit 3') }],
+    ...process.platform === 'linux' ? [{ NODGATE_CHROME: undefined, PATH: path.join(box.root, 'empty') }] : [],
   ]) {
     assertError(await box.nodgate(['start'], { env }));
     assert.equal((await box.nodgate(['status'])).code, 1);
