@@ -431,8 +431,10 @@ const commands = {
     if (!stat) throw new Error(`no such file: ${file}`);
     if (!stat.isFile()) throw new Error(`not a regular file: ${file}`);
     accessSync(file, constants.R_OK);
-    const real = realpathSync(file);
-    if (real.startsWith(p.home + sep) && ![p.shots, p.watched].some((dir) => real.startsWith(dir + sep))) {
+    // Mac and Windows file names usually ignore case, so another spelling must not get past this
+    const fold = (f) => (process.platform === 'linux' ? f : f.toLowerCase());
+    const real = fold(realpathSync(file));
+    if (real.startsWith(fold(p.home + sep)) && ![p.shots, p.watched].some((dir) => real.startsWith(fold(dir + sep)))) {
       throw new Error('nodgate does not give away its own files, they hold your logins');
     }
     await onElement(tab, 'fileInput', [n], false); // fails before anyone is asked
