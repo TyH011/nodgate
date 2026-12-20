@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
@@ -7,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { approvalPage } from './approval.js';
 import { Cdp } from './cdp.js';
-import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, findChrome, paths, until } from './common.js';
+import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, findChrome, paths, pipeName, proof, sameProof, until } from './common.js';
 import { install } from './page.js';
 
 const LOAD_MS = 30000;
@@ -21,6 +22,7 @@ let caller; // socket of the command that is running
 let entry; // its line for the log
 let leaving; // session that may leave a page despite a beforeunload dialog
 let chrome, chromeExit, cdp, stopping;
+const key = process.platform === 'win32' && randomBytes(32).toString('hex'); // see pipeName
 
 const hostOf = (url) => URL.parse(url)?.host;
 const OWN_SITES = Object.values(SITES).map(hostOf);
@@ -525,10 +527,22 @@ let queue = Promise.resolve(); // one command at a time
 
 function serve(socket) {
   socket.on('error', () => {});
-  createInterface({ input: socket }).on('error', () => {}).once('line', async (line) => {
-    const reply = (r, done) => socket.write(`${JSON.stringify(r)}\n`, done);
-    let cmd, args;
-    try { ({ cmd, args = [] } = JSON.parse(line)); } catch { return reply({ error: 'bad request' }); }
+  const reply = (r, done) => socket.write(`${JSON.stringify(r)}\n`, done);
+  const lines = createInterface({ input: socket }).on('error', () => {});
+  let nonce;
+  // Windows: each side shows it holds the key before any command goes over the pipe
+  if (key) {
+    lines.once('line', (line) => {
+      try { ({ nonce } = JSON.parse(line)); } catch {}
+      if (typeof nonce !== 'string' || nonce.length !== 64) return socket.destroy();
+      reply({ proof: proof(key, 'daemon', nonce) });
+      lines.once('line', command);
+    });
+  } else lines.once('line', command);
+  async function command(line) {
+    let cmd, args, auth;
+    try { ({ cmd, args = [], auth } = JSON.parse(line)); } catch { return reply({ error: 'bad request' }); }
+    if (key && !sameProof(auth, proof(key, 'client', nonce))) return socket.destroy();
     if (cmd === 'status') return reply({ out: 'running' });
     if (cmd === 'stop') {
       const out = await stop();
@@ -540,7 +554,7 @@ function serve(socket) {
       caller = socket;
       if (!socket.destroyed) reply(await run(cmd, args));
     });
-  });
+  }
 }
 
 async function main() {
@@ -565,8 +579,9 @@ async function main() {
   checkProfile(p.profile);
 
   rmSync(p.sock, { force: true }); // we hold the profile, so any socket here is stale
-  await once(net.createServer(serve).listen(p.sock), 'listening');
-  chmodSync(p.sock, 0o600);
+  await once(net.createServer(serve).listen(key ? pipeName(key) : p.sock), 'listening');
+  if (key) writeFileSync(p.sock, key, { mode: 0o600 });
+  else chmodSync(p.sock, 0o600);
   chromeExit.then(() => {
     if (stopping) return;
     rmSync(p.sock, { force: true }); // the user closed Chrome

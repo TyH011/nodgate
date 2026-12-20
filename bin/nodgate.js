@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, desktopEntry, findChrome, needDisplay, paths } from '../src/common.js';
+import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, desktopEntry, findChrome, needDisplay, paths, pipeName, proof, sameProof } from '../src/common.js';
 
 const USAGE = `usage:
   nodgate login               sign in by hand, then close the window
@@ -41,16 +42,34 @@ class NotRunning extends Error {}
 /** Sends one command to the daemon and returns its output. */
 function request(cmd, args, ms) {
   return new Promise((ok, no) => {
-    const socket = net.connect(paths().sock);
+    const notRunning = new NotRunning('not running, run: nodgate start');
+    const { sock } = paths();
+    // Windows: a named pipe, and only a daemon that knows the key gets the command (see README, Risks)
+    let key, nonce, waiting = false;
+    if (process.platform === 'win32') {
+      try { key = readFileSync(sock, 'utf8'); } catch (e) { return no(e.code === 'ENOENT' ? notRunning : e); }
+      nonce = randomBytes(32).toString('hex');
+      waiting = true;
+    }
+    const socket = net.connect(key ? pipeName(key) : sock);
     let data = '';
+    const send = () => socket.write(`${JSON.stringify({ cmd, args, ...key && { auth: proof(key, 'client', nonce) } })
+      // the daemon's line reader would split here
+      .replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`)}\n`);
     socket.setEncoding('utf8');
     socket.setTimeout(ms, () => socket.destroy(new Error(`no answer in ${ms / 1000} s`)));
-    socket.on('error', (e) => no(/ENOENT|ECONNREFUSED/.test(e.code) ? new NotRunning('not running, run: nodgate start') : e));
-    socket.on('connect', () => socket.write(`${JSON.stringify({ cmd, args })
-      // the daemon's line reader would split here
-      .replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`)}\n`));
+    socket.on('error', (e) => no(/ENOENT|ECONNREFUSED/.test(e.code) ? notRunning : e));
+    socket.on('connect', () => (key ? socket.write(`${JSON.stringify({ nonce })}\n`) : send()));
     socket.on('data', (d) => {
       data += d;
+      if (waiting && data.endsWith('\n')) {
+        let answer;
+        try { answer = JSON.parse(data).proof; } catch {}
+        if (!sameProof(answer, proof(key, 'daemon', nonce))) return socket.destroy(new Error(`the pipe of nodgate is held by another program; if nodgate is not running, delete ${sock}`));
+        waiting = false;
+        data = '';
+        return send();
+      }
       // "stop" ends when the daemon is gone, so the profile is free again
       if (cmd !== 'stop' && data.endsWith('\n')) socket.end();
     });
@@ -81,7 +100,7 @@ async function start() {
   const { log } = paths();
   const fd = openSync(log, 'a', 0o600);
   const daemon = spawn(process.execPath, [fileURLToPath(new URL('../src/daemon.js', import.meta.url))],
-    { detached: true, stdio: ['ignore', fd, fd, 'ipc'] });
+    { detached: true, windowsHide: true, stdio: ['ignore', fd, fd, 'ipc'] });
   const { error } = await new Promise((ok) => {
     daemon.once('message', ok);
     daemon.once('exit', () => ok({ error: `the daemon stopped, see ${log}` }));
