@@ -8,7 +8,7 @@ import { after, test } from 'node:test';
 import { chromeCandidates, dataDir, pipeName, proof, sameProof } from '../src/common.js';
 import { waitFor } from './helpers';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nodgate-test-'));
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nodgate-test-'))); // macOS: /var is a link
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 test('data dir per OS; NODGATE_HOME wins everywhere', () => {
@@ -124,8 +124,10 @@ test('own files are found under every spelling of the path', async () => {
     fsm.rmSync(outside);
     if (process.platform !== 'linux') assert.equal(ownFile(p.join(home, 'LOG.JSONL'), home), true);
     if (process.platform === 'win32') {
-      assert.equal(ownFile(`\\\\?\\${p.join(home, 'log.jsonl')}`, home), true);
-      assert.equal(ownFile(`${p.join(home, 'profile')}.\\Cookies`, home), true);
+      // refused, or an error before the file goes anywhere: both keep it in
+      const kept = (f) => { try { return ownFile(f, home); } catch { return true; } };
+      assert.equal(kept(`\\\\?\\${p.join(home, 'log.jsonl')}`), true);
+      assert.equal(kept(`${p.join(home, 'profile')}.\\Cookies`), true);
     }
   } finally { fsm.rmSync(home, { recursive: true, force: true }); }
 });

@@ -47,7 +47,8 @@ export function script(file, body) {
 // `sites` maps real host names to a local port; every other host name fails to resolve,
 // so Chrome cannot reach a real site from here.
 export function sandbox(sites = {}, flags = '') {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nodgate-test-'));
+  // realpath: on macOS the temp folder is a link (/var -> /private/var), and nodgate passes Chrome the real path
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nodgate-test-')));
   const home = path.join(root, 'home');
   const work = path.join(root, 'work');
   const fakeHome = path.join(root, 'user');

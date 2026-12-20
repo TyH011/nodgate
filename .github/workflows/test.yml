@@ -33,9 +33,4 @@ jobs:
           s=0; node bin/nodgate.js start && node bin/nodgate.js open https://example.com && node bin/nodgate.js stop || s=1
           cat "$NODGATE_HOME/daemon.log" || true
           exit $s
-      # shortcut: diagnosis of the macOS test hang, remove once it passes
-      - if: runner.os == 'macOS'
-        timeout-minutes: 4
-        continue-on-error: true
-        run: node --test --test-reporter=tap test/cli.test.js 2>&1 | grep -vE '^\s+(at |file:)' | head -200
       - run: npm test
