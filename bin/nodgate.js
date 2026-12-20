@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KEYS, SITES, chromeArgs, claimProfile, clean, findChrome, paths } from '../src/common.js';
+import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, findChrome, needDisplay, paths } from '../src/common.js';
 
 const USAGE = `usage:
   nodgate login               sign in by hand, then close the window
@@ -46,7 +46,9 @@ function request(cmd, args, ms) {
     socket.setEncoding('utf8');
     socket.setTimeout(ms, () => socket.destroy(new Error(`no answer in ${ms / 1000} s`)));
     socket.on('error', (e) => no(/ENOENT|ECONNREFUSED/.test(e.code) ? new NotRunning('not running, run: nodgate start') : e));
-    socket.on('connect', () => socket.write(`${JSON.stringify({ cmd, args })}\n`));
+    socket.on('connect', () => socket.write(`${JSON.stringify({ cmd, args })
+      // the daemon's line reader would split here
+      .replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`)}\n`));
     socket.on('data', (d) => {
       data += d;
       // "stop" ends when the daemon is gone, so the profile is free again
@@ -61,16 +63,19 @@ function request(cmd, args, ms) {
 }
 
 async function login() {
+  needDisplay();
   const p = paths();
   await claimProfile(p);
   console.log('Sign in to each site, then close the Chrome window.');
   const chrome = spawn(findChrome(), chromeArgs(p.profile, ...Object.values(SITES)), { stdio: 'ignore' });
-  const code = await new Promise((ok, no) => { chrome.on('error', no).on('exit', ok); });
-  if (code) throw new Error(`Chrome exited with code ${code}`);
+  const why = await new Promise((ok, no) => { chrome.on('error', no).on('exit', (code, signal) => ok(signal || code)); });
+  if (why) throw new Error(`Chrome stopped unexpectedly (${why}), your logins may not be saved`);
+  checkProfile(p.profile);
   return 'Chrome closed. Next: nodgate start';
 }
 
 async function start() {
+  needDisplay();
   const { log } = paths();
   const fd = openSync(log, 'a', 0o600);
   const daemon = spawn(process.execPath, [fileURLToPath(new URL('../src/daemon.js', import.meta.url))],
@@ -89,14 +94,14 @@ const TOOL_MS = 300000;
 /** Runs a program and returns its output; its error text goes into the error. */
 function tool(name, args) {
   return new Promise((ok, no) => {
-    const child = spawn(name, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: TOOL_MS, killSignal: 'SIGKILL' });
+    const child = spawn(name, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: TOOL_MS, killSignal: 'SIGINT' });
     let out = '';
     let err = '';
     child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
     child.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(-2000); });
     child.on('error', (e) => no(e.code === 'ENOENT' ? new Error(`${name} not found, install it first`) : e));
-    child.on('close', (code, signal) => (signal
-      ? no(new Error(`${name} was stopped (${signal}); it may take at most ${TOOL_MS / 60000} minutes, check your internet connection`)) : code ? no(new Error(`${name} failed: ${err.trim().split('\n').slice(-3).join(' ')}`)) : ok(out)));
+    child.on('close', (code, signal) => (child.killed
+      ? no(new Error(`${name} took longer than ${TOOL_MS / 60000} minutes, check your internet connection`)) : code !== 0 ? no(new Error(`${name} failed: ${signal || ''}${err.trim().split('\n').slice(-3).join(' ')}`)) : ok(out)));
   });
 }
 

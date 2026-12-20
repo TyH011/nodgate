@@ -1,13 +1,13 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { approvalPage } from './approval.js';
 import { Cdp } from './cdp.js';
-import { KEYS, SITES, chromeArgs, claimProfile, clean, findChrome, paths, until } from './common.js';
+import { KEYS, SITES, chromeArgs, checkProfile, claimProfile, clean, findChrome, paths, until } from './common.js';
 import { install } from './page.js';
 
 const LOAD_MS = 30000;
@@ -43,7 +43,14 @@ function onEvent(method, params, session) {
       dialogs.push(`dialog ${leave ? 'accepted, left the page' : params.type === 'beforeunload' ? 'dismissed, stayed on the page' : 'dismissed'} (${params.type})${tab.id === current ? '' : ` in another tab, ${hostOf(tab.url) || 'about:blank'}`}: ${squash(params.message.slice(0, 500))}`);
     }
     cdp.send('Page.handleJavaScriptDialog', { accept: leave }, session).catch(() => {});
+  } else if (method === 'Inspector.targetCrashed') {
+    tab.crashed = true;
+    tab.loading = false;
+    tab.ctx = null;
+    cdp.failSession(tab.session, new Error('the page crashed'));
   } else if (method === 'Page.frameNavigated' && !params.frame.parentId) {
+    tab.crashed = false;
+    tab.failed = !!params.frame.unreachableUrl;
     tab.frame = params.frame.id;
     tab.url = params.frame.url;
     tab.ctx = null; // element numbers die with the document
@@ -55,6 +62,7 @@ function onEvent(method, params, session) {
 function currentTab() {
   const tab = tabs.get(current);
   if (!tab) throw new Error('no page is open, run: nodgate open <site or url>');
+  if (tab.crashed) throw new Error('the page crashed, run: nodgate open <site or url>');
   return tab;
 }
 
@@ -80,7 +88,7 @@ const contextLost = (e) => /^(Cannot find context with specified id|Execution co
 /** Runs nodgate.<call>(from) in the page; retries when a navigation interrupts it. */
 async function inPage(tab, call, from = 0, loadMs = LOAD_MS) {
   for (let tries = 3; ;) {
-    await until(() => !tab.loading, loadMs);
+    await loaded(tab, loadMs);
     try {
       if (!tab.ctx) {
         const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: tab.frame, worldName: 'nodgate' }, tab.session);
@@ -120,9 +128,19 @@ async function afterwards(tab, call) {
 /** Lifts the page's event guard; null if the page is gone. */
 const release = (tab) => afterwards(tab, 'release()');
 
+/** Waits for the page to load, once: a page that never finishes must not delay every later command. */
+async function loaded(tab, ms = LOAD_MS) {
+  const done = await until(() => !tab.loading, ms);
+  if (ms) tab.loading = false;
+  return done;
+}
+
+/** The action reached the page before something failed, so repeating it could post twice. */
+const mayHaveWorked = (n, e) => new Error(`element ${n}: this may already have worked, run: nodgate read before trying again (${e.message})`);
+
 /** If the action started a navigation, wait for it. */
 async function settle(tab) {
-  if (await until(() => tab.loading, 150)) await until(() => !tab.loading, LOAD_MS);
+  if (await until(() => tab.loading, 150)) await loaded(tab);
 }
 
 /** A key with a text (Enter) sends it only if the page left the key alone and field n still has the focus; returns what afterKey() said. */
@@ -169,6 +187,15 @@ async function noFrameAt(tab, n, x, y) {
   throw new Error(`element ${n} was not clicked, a frame of another site covers it`);
 }
 
+function allowedBefore() {
+  if (!existsSync(p.allowed)) return [];
+  try {
+    const list = JSON.parse(readFileSync(p.allowed, 'utf8'));
+    if (Array.isArray(list)) return list;
+  } catch {}
+  throw new Error(`the list of allowed buttons is damaged, the user must fix or delete it: ${p.allowed}`);
+}
+
 /** Asks the person about an action, in a window that no nodgate command can reach. Throws `undone` and the reason unless they allow it. */
 async function approve(tab, n, verb, label, undone) {
   const { hostname, origin } = URL.parse(tab.url) || {};
@@ -176,7 +203,7 @@ async function approve(tab, n, verb, label, undone) {
   const key = `${origin} ${label}`;
   // no name, or only the start of one, could be another button next time; a file can have other content
   const canRemember = entry.command !== 'upload' && !/ ""$|\(cut\)"/.test(label);
-  const allowed = existsSync(p.allowed) ? JSON.parse(readFileSync(p.allowed, 'utf8')) : [];
+  const allowed = allowedBefore();
   if (allowed.includes(key)) {
     entry.approval = 'remembered';
     return;
@@ -209,7 +236,10 @@ async function approve(tab, n, verb, label, undone) {
   if (caller.destroyed) throw new Error('the caller gave up');
   if (!answer) throw new Error(`${undone}, nobody answered the approval window in ${APPROVAL_MS / 60000} minutes`);
   if (answer === 'no') throw new Error(`${undone}, the user did not allow it; do not try again unless they ask`);
-  if (answer === 'always') writeFileSync(p.allowed, JSON.stringify([...allowed, key], null, 2));
+  if (answer === 'always') {
+    writeFileSync(`${p.allowed}.new`, JSON.stringify([...allowed, key], null, 2));
+    renameSync(`${p.allowed}.new`, p.allowed); // never half-written
+  }
 }
 
 // The bar keeps page text from passing for one of our element lines.
@@ -236,20 +266,23 @@ const commands = {
     if (site) siteTabs[target] = tab.id;
     const { targetInfo } = await cdp.send('Target.getTargetInfo', { targetId: tab.id });
     // Coming back from another tab keeps the page as it was: a reload would kill an upload in progress.
-    const switchOnly = site && tab.id !== current && hostOf(targetInfo.url) === hostOf(url);
+    const switchOnly = site && !tab.crashed && !tab.failed && tab.id !== current && hostOf(targetInfo.url) === hostOf(url);
     current = tab.id;
     await front(tab);
     if (!switchOnly) {
       tab.ctx = null;
       tab.lines = [];
       leaving = tab.session;
-      const { errorText } = await cdp.send('Page.navigate', { url }, tab.session).finally(() => { leaving = null; });
+      const { errorText } = await cdp.send('Page.navigate', { url }, tab.session).catch((e) => {
+        cdp.send('Page.stopLoading', {}, tab.session).catch(() => {}); // or the next command waits for it too
+        throw e;
+      }).finally(() => { leaving = null; });
       if (errorText) throw new Error(`cannot open ${url}: ${errorText}`);
       for (const s in siteTabs) if (siteTabs[s] === tab.id && hostOf(SITES[s]) !== hostOf(url)) delete siteTabs[s];
     }
-    const loaded = await until(() => !tab.loading, LOAD_MS);
+    const done = await loaded(tab);
     const { title, url: at } = await inPage(tab, switchOnly ? 'info' : 'opened');
-    return [`title: ${title}`, `url: ${at}`, ...(loaded ? [] : [`(still loading after ${LOAD_MS / 1000} s)`])].join('\n');
+    return [`title: ${title}`, `url: ${at}`, ...(done ? [] : [`(still loading after ${LOAD_MS / 1000} s)`])].join('\n');
   },
 
   async read(...flags) {
@@ -289,10 +322,14 @@ const commands = {
     await noFrameAt(tab, n, x, y);
     let guard;
     try {
-      await mouse('mousePressed', { button: 'left', clickCount: 1 });
-      await mouse('mouseReleased', { button: 'left', clickCount: 1 });
-    } finally {
-      guard = await release(tab);
+      try {
+        await mouse('mousePressed', { button: 'left', clickCount: 1 });
+        await mouse('mouseReleased', { button: 'left', clickCount: 1 });
+      } finally {
+        guard = await release(tab);
+      }
+    } catch (e) {
+      throw mayHaveWorked(n, e);
     }
     if (guard && (!guard.seen.length || /down$/.test(guard.bad))) throw new Error(`element ${n} was not clicked, something covered it at the last moment and may have got the click; look at the page before trying again`);
     if (guard?.bad) throw new Error(`element ${n} got the mouse press but not the full click, the page moved or covered it; the press may already have worked, run: nodgate read before trying again`);
@@ -339,10 +376,11 @@ const commands = {
     if (key === 'Enter') await approve(tab, n, 'do', ask, `Enter was not pressed in element ${n}`);
     const { label, had } = await onElement(tab, 'focus', [n]);
     let state;
+    let sent = false;
     const guard = await inField(tab, n, [
       ...(had ? [] : [() => onElement(tab, 'toEnd', [n])]),
-      async () => { state = await press(tab, KEYS[key], n); },
-    ]);
+      async () => { sent = true; state = await press(tab, KEYS[key], n); },
+    ]).catch((e) => { throw sent ? mayHaveWorked(n, e) : e; });
     if (guard && !guard.seen.includes(key)) throw new Error(`${key} was not pressed, element ${n} lost the focus or became a password field`);
     // a page may take the focus away once it has handled the key, so a lost keyup is fine
     if (state === 'lost' || (guard?.bad && guard.bad !== 'keyup')) {
@@ -359,7 +397,7 @@ const commands = {
     entry.text = text;
     const { label, value } = await onElement(tab, 'option', [n, text]);
     await approve(tab, n, 'do', `choose ${JSON.stringify(text)} in ${label}`, `nothing was chosen in element ${n}`);
-    await onElement(tab, 'choose', [n, text, value]);
+    await onElement(tab, 'choose', [n, text, value]).catch((e) => { throw /^(Chrome did not answer|the page crashed)/.test(e.message) ? mayHaveWorked(n, e) : e; });
     return kept(tab, n, text, `chose ${JSON.stringify(text)} in [${n}] ${label}`);
   },
 
@@ -519,6 +557,7 @@ async function main() {
   if (!await until(() => tabs.size, 10000)) throw new Error('Chrome opened no tab');
   current = tabs.keys().next().value;
   for (const t of tabs.values()) t.known = true;
+  checkProfile(p.profile);
 
   rmSync(p.sock, { force: true }); // we hold the profile, so any socket here is stale
   await once(net.createServer(serve).listen(p.sock), 'listening');

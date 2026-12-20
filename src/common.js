@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { accessSync, chmodSync, constants, mkdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import net from 'node:net';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -53,6 +53,16 @@ export function chromeArgs(profile, ...rest) {
     ...(process.env.NODGATE_HEADLESS === '1' ? ['--headless=new'] : []), ...rest];
 }
 
+/** Throws if Chrome could not make its profile folder: it runs anyway, but forgets every login. */
+export function checkProfile(profile) {
+  if (!existsSync(profile)) throw new Error(`Chrome cannot write to ${profile}. Chromium from Snap is not supported: install Google Chrome or set NODGATE_CHROME`);
+}
+
+export function needDisplay() {
+  if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY || process.env.NODGATE_HEADLESS === '1') return;
+  throw new Error('no display found: nodgate needs a desktop session, for signing in and for the approval window');
+}
+
 /** Polls until fn() is truthy; returns false if that takes longer than ms. */
 export async function until(fn, ms) {
   for (const end = Date.now() + ms; !fn();) {
@@ -78,7 +88,7 @@ export async function claimProfile({ home, profile }) {
   const lock = net.createServer((s) => s.destroy());
   await new Promise((ok, fail) => {
     lock.once('error', (e) => fail(e.code === 'EADDRINUSE'
-      ? new Error('the profile is in use: nodgate is already running, or an nodgate login window is open') : e));
+      ? new Error('the profile is in use: nodgate is already running, or a nodgate login window is open') : e));
     lock.listen(`\0nodgate-${process.getuid()}-${id}`, ok);
   });
   // We hold the lock, so a Chrome with our pipe flag lost its daemon. It quits by itself; help if it does not.

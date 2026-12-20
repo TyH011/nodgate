@@ -10,7 +10,7 @@ after(() => box.cleanup());
 
 // Records its arguments, then stays open until released, like a Chrome window would.
 const stub = script(path.join(box.root, 'stub'),
-  `printf '%s\\0' "$@" > "$0.tmp"; mv "$0.tmp" "$0.args"; while [ ! -e "$0.release" ]; do sleep 0.05; done`);
+  `for a; do case "$a" in --user-data-dir=*) mkdir -p "\${a#*=}";; esac; done; printf '%s\\0' "$@" > "$0.tmp"; mv "$0.tmp" "$0.args"; while [ ! -e "$0.release" ]; do sleep 0.05; done`);
 const stubEnv = { NODGATE_CHROME: stub, NODGATE_HEADLESS: undefined };
 
 async function login(env = {}) {

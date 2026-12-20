@@ -31,11 +31,16 @@ export class Cdp extends EventEmitter {
   }
 
   #failAll(error) {
-    for (const settle of this.#pending.values()) settle(error);
+    for (const { settle } of this.#pending.values()) settle(error);
+  }
+
+  /** Fails what still waits for an answer from this session. */
+  failSession(session, error) {
+    for (const { settle, sessionId } of this.#pending.values()) if (sessionId === session) settle(error);
   }
 
   #receive({ id, method, params, sessionId, result, error }) {
-    if (id) this.#pending.get(id)?.(error && new Error(error.message), result);
+    if (id) this.#pending.get(id)?.settle(error && new Error(error.message), result);
     else this.emit('event', method, params, sessionId);
   }
 
@@ -47,8 +52,8 @@ export class Cdp extends EventEmitter {
         this.#pending.delete(id);
         if (error) fail(error); else ok(result);
       };
-      const timer = setTimeout(() => settle(new Error(`Chrome did not answer in 30 s (${method}), the page may be hung; if it stays that way run: nodgate stop, then nodgate start`)), 30000);
-      this.#pending.set(id, settle);
+      const timer = setTimeout(() => settle(new Error(`Chrome did not answer in 30 s (${method}), the page may be slow or hung; if it stays that way run: nodgate stop, then nodgate start`)), 30000);
+      this.#pending.set(id, { settle, sessionId });
       this.#out.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
     });
   }
