@@ -1,23 +1,24 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { approvalPage } from './approval.js';
 import { Cdp } from './cdp.js';
-import { SITES, chromeArgs, claimProfile, findChrome, paths, until } from './common.js';
+import { KEYS, SITES, chromeArgs, claimProfile, clean, findChrome, paths, until } from './common.js';
 import { install } from './page.js';
 
 const LOAD_MS = 30000;
 const APPROVAL_MS = 300000;
 const p = paths();
-const tabs = new Map(); // targetId -> { id, session, frame, loading, ctx, url, known }
+const tabs = new Map(); // targetId -> { id, session, frame, loading, ctx, url, known, lines, last }
 const siteTabs = {}; // site -> targetId
 const dialogs = []; // answered since the last report
 let current; // targetId
 let caller; // socket of the command that is running
+let entry; // its line for the log
 let leaving; // session that may leave a page despite a beforeunload dialog
 let chrome, chromeExit, cdp, stopping;
 
@@ -27,7 +28,7 @@ const squash = (s) => s.replace(/\s+/g, ' ').trim();
 function onEvent(method, params, session) {
   if (method === 'Target.attachedToTarget') {
     const id = params.targetInfo.targetId;
-    tabs.set(id, { id, session: params.sessionId, frame: id, loading: false, ctx: null, url: '', known: false, lines: [] });
+    tabs.set(id, { id, session: params.sessionId, frame: id, loading: false, ctx: null, url: '', known: false, lines: [], last: 0 });
     // new tabs are held until Page events are on, so an instant alert() cannot slip past
     for (const m of ['Page.enable', 'Runtime.runIfWaitingForDebugger']) cdp.send(m, {}, params.sessionId).catch(() => {});
     return;
@@ -75,17 +76,17 @@ async function evaluate(tab, expression, returnByValue = true) {
 
 const contextLost = (e) => /^(Cannot find context with specified id|Execution context was destroyed|Inspected target navigated or closed|No frame for given id found)/.test(e.message);
 
-/** Runs sb.<call>() in the page; retries when a navigation interrupts it. */
-async function inPage(tab, call) {
+/** Runs sb.<call>(from) in the page; retries when a navigation interrupts it. */
+async function inPage(tab, call, from = 0, loadMs = LOAD_MS) {
   for (let tries = 3; ;) {
-    await until(() => !tab.loading, LOAD_MS);
+    await until(() => !tab.loading, loadMs);
     try {
       if (!tab.ctx) {
         const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: tab.frame, worldName: 'sb' }, tab.session);
         tab.ctx = executionContextId;
         await evaluate(tab, `void (globalThis.sb || (${install})())`); // Chrome may hand back the same world
       }
-      return await evaluate(tab, `sb.${call}()`);
+      return await evaluate(tab, `sb.${call}(${from})`);
     } catch (e) {
       if (!contextLost(e) || !--tries) throw e;
       tab.ctx = null;
@@ -98,49 +99,87 @@ async function onElement(tab, call, [n, ...rest], returnByValue) {
   const stale = new Error(`element ${n} is stale, run: sb read`);
   if (!tab.ctx) throw stale;
   try {
-    return await evaluate(tab, `sb.${call}(${[n, ...rest].map(Number)})`, returnByValue);
+    return await evaluate(tab, `sb.${call}(${[Number(n), ...rest].map((v) => JSON.stringify(v))})`, returnByValue);
   } catch (e) {
     throw e.message === 'stale' || contextLost(e) ? stale : e;
   }
 }
 
-/** Lifts the page's event guard; null if the page is gone. */
-async function release(tab) {
+/** Runs sb.<call> after an action that may have left the page; null if the page is gone. */
+async function afterwards(tab, call) {
   if (!tab.ctx) return null;
   try {
-    return await evaluate(tab, 'sb.release()');
+    return await evaluate(tab, `sb.${call}`);
   } catch (e) {
     if (contextLost(e)) return null;
     throw e;
   }
 }
 
+/** Lifts the page's event guard; null if the page is gone. */
+const release = (tab) => afterwards(tab, 'release()');
+
 /** If the action started a navigation, wait for it. */
 async function settle(tab) {
   if (await until(() => tab.loading, 150)) await until(() => !tab.loading, LOAD_MS);
 }
 
-async function press(tab, key) {
-  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key }, tab.session);
-  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key, commands: [] }, tab.session);
+/** A key with a text (Enter) sends it only if the page left the key alone and field n still has the focus; returns what afterKey() said. */
+async function press(tab, { text, ...key }, n) {
+  const send = (type, more) => cdp.send('Input.dispatchKeyEvent', { type, ...key, ...more }, tab.session);
+  await send('rawKeyDown');
+  const state = text && await afterwards(tab, `afterKey(${Number(n)})`);
+  if (state === null || state === 'lost') return state; // not even the keyup may reach the next page or another field
+  if (state === 'type') await send('char', { text });
+  await send('keyUp', { commands: [] });
+  return state;
 }
 
-/** Asks the person about a click, in a window that no sb command can reach. Throws unless they allow it. */
-async function approve(tab, n, box) {
-  const label = await onElement(tab, 'approval', [n]);
+/** Runs each step while the guarded field n has the focus; returns what the guard saw. */
+async function inField(tab, n, steps) {
+  let guard;
+  try {
+    for (const step of steps) {
+      await onElement(tab, 'typing', [n]);
+      await step();
+    }
+  } finally {
+    guard = await release(tab);
+  }
+  return guard;
+}
+
+/** After sb set field n: returns `done` only if the page let it keep the value. */
+async function kept(tab, n, value, done) {
+  await settle(tab);
+  const now = await afterwards(tab, `held(${Number(n)})`);
+  if (now === null) return `${done}\nwarning: the page has changed since, run: sb read to check the value`;
+  if (now !== value) throw new Error(`element ${n} did not keep the value, the page changed it: the field now holds ${JSON.stringify(now)}`);
+  return done;
+}
+
+/** Asks the person about an action, in a window that no sb command can reach. Throws `undone` and the reason unless they allow it. */
+async function approve(tab, n, verb, label, undone) {
   const host = URL.parse(tab.url)?.hostname;
-  if (!label || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host)) return;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(host)) return;
   const key = `${host} ${label}`;
   const allowed = existsSync(p.allowed) ? JSON.parse(readFileSync(p.allowed, 'utf8')) : [];
-  if (allowed.includes(key)) return;
+  if (allowed.includes(key)) {
+    entry.approval = 'remembered';
+    return;
+  }
 
+  const box = await onElement(tab, 'mark', [n]); // scrolls it into the screenshot
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 80 }, tab.session);
+  // without this the page loses the focus to the window, and a list of suggestions would close
+  const keepFocus = (enabled) => cdp.send('Emulation.setFocusEmulationEnabled', { enabled }, tab.session);
+  await keepFocus(true);
   const ask = await newTab({ newWindow: true, width: 900, height: 900 });
   const end = Date.now() + APPROVAL_MS;
   let answer;
   try {
     await cdp.send('Page.setDocumentContent',
-      { frameId: ask.frame, html: approvalPage(host, label, !label.endsWith(' ""'), data, box) }, ask.session);
+      { frameId: ask.frame, html: approvalPage(host, verb, label, !label.endsWith(' ""'), data, box) }, ask.session);
     await front(ask);
     while (!answer && !caller.destroyed && Date.now() < end) {
       await sleep(200);
@@ -151,18 +190,32 @@ async function approve(tab, n, box) {
     answer = 'no'; // they closed the window
   } finally {
     cdp.send('Target.closeTarget', { targetId: ask.id }).catch(() => {});
+    await front(tab).then(() => keepFocus(false)).catch(() => {}); // the tab may be gone; the next step says so
   }
+  entry.approval = (!caller.destroyed && answer) || 'no answer';
   if (caller.destroyed) throw new Error('the caller gave up');
-  if (!answer) throw new Error(`element ${n} was not clicked, nobody answered the approval window in ${APPROVAL_MS / 60000} minutes`);
-  if (answer === 'no') throw new Error(`element ${n} was not clicked, the user did not allow it; do not try again unless they ask`);
+  if (!answer) throw new Error(`${undone}, nobody answered the approval window in ${APPROVAL_MS / 60000} minutes`);
+  if (answer === 'no') throw new Error(`${undone}, the user did not allow it; do not try again unless they ask`);
   if (answer === 'always') writeFileSync(p.allowed, JSON.stringify([...allowed, key], null, 2));
-  await front(tab);
+}
+
+// The bar keeps page text from passing for one of our element lines.
+const linesOf = ({ elements, notes, text }) => [...elements, ...notes, ...text.map((line) => `| ${line}`)];
+
+/** A URL for the log, without the parts that can hold tokens or passwords. */
+function bare(url) {
+  const u = URL.parse(url);
+  if (!u) return url.replace(/[?#].*/s, '').replace(/\/\/.*@/s, '//');
+  for (const part of ['username', 'password', 'search', 'hash']) u[part] = '';
+  return u.href;
 }
 
 const commands = {
   async open(target) {
     const site = Object.hasOwn(SITES, target);
     const url = site ? SITES[target] : target;
+    entry.target = bare(url);
+    entry.host = URL.parse(url)?.hostname;
     if (!/^https?:$/.test(URL.parse(url)?.protocol)) {
       throw new Error(`not a site (${Object.keys(SITES).join(', ')}) or an http(s) URL: ${target}`);
     }
@@ -188,7 +241,8 @@ const commands = {
 
   async read(...flags) {
     const tab = currentTab();
-    const { title, url, text, elements, links, notes } = await inPage(tab, 'read');
+    const page = await inPage(tab, 'read');
+    const { title, url, links } = page;
     const before = new Map(); // line of the last read -> how many times it was there
     for (const line of tab.lines) before.set(line, (before.get(line) || 0) + 1);
     const isNew = (line) => {
@@ -196,9 +250,9 @@ const commands = {
       before.set(line, left - 1);
       return left <= 0;
     };
-    // The bar keeps page text from passing for one of our element lines.
-    const all = [...elements, ...notes, ...text.map((line) => `| ${line}`)];
+    const all = linesOf(page);
     tab.lines = all;
+    tab.last = page.last;
     let shown = flags.includes('--new') ? all.filter(isNew) : all;
     if (flags.includes('--buttons')) shown = shown.filter((line) => !line.startsWith('| '));
     if (flags.includes('--links')) shown = shown.map((line) => (Object.hasOwn(links, line) ? `${line} href=${links[line]}` : line));
@@ -212,8 +266,9 @@ const commands = {
   async click(n) {
     const tab = currentTab();
     await front(tab);
-    const { box } = await onElement(tab, 'point', [n]); // scrolls it into the screenshot, and fails before anyone is asked
-    await approve(tab, n, box);
+    await onElement(tab, 'point', [n]); // fails before anyone is asked
+    const ask = await onElement(tab, 'approval', [n]);
+    if (ask) await approve(tab, n, 'click', ask, `element ${n} was not clicked`);
     const { x, y, label } = await onElement(tab, 'point', [n]);
     const mouse = (type, rest) => cdp.send('Input.dispatchMouseEvent', { type, x, y, ...rest }, tab.session);
     await mouse('mouseMoved');
@@ -225,39 +280,95 @@ const commands = {
     } finally {
       guard = await release(tab);
     }
-    if (guard && (!guard.seen || /down$/.test(guard.bad))) throw new Error(`element ${n} was not clicked, something covered it at the last moment`);
+    if (guard && (!guard.seen.length || /down$/.test(guard.bad))) throw new Error(`element ${n} was not clicked, something covered it at the last moment`);
     if (guard?.bad) throw new Error(`element ${n} got the mouse press but not the full click, the page moved or covered it; the press may already have worked, run: sb read before trying again`);
     await settle(tab);
     return `clicked [${n}] ${label}`;
   },
 
-  async type(n, text) {
+  async type(n, text, add) {
     const tab = currentTab();
     await front(tab);
-    const label = await onElement(tab, 'focus', [n]);
-    const steps = [
+    const date = await onElement(tab, 'typeDate', [n, text, !!add]);
+    if (date) {
+      const done = await kept(tab, n, date.value, `typed into [${n}] ${date.label}`);
+      entry.text = text;
+      return done;
+    }
+    const { label } = await onElement(tab, 'focus', [n]);
+    let before = '';
+    const prepare = add ? [
+      async () => { before = await onElement(tab, 'valueAt', [n]); },
+      () => onElement(tab, 'toEnd', [n]),
+    ] : [
       () => press(tab, { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'] }),
       () => press(tab, { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }),
-      () => text && cdp.send('Input.insertText', { text }, tab.session),
     ];
-    let guard;
-    try {
-      for (const step of steps) {
-        await onElement(tab, 'typing', [n]);
-        await step();
-      }
-      await onElement(tab, 'typing', [n]);
-    } finally {
-      guard = await release(tab);
-    }
+    const guard = await inField(tab, n, [
+      ...prepare,
+      () => text && cdp.send('Input.insertText', { text }, tab.session),
+      () => {}, // for the check before it
+    ]);
     if (guard?.bad) throw new Error(`element ${n} lost the focus or became a password field, typing stopped`);
     const value = await onElement(tab, 'valueAt', [n]);
     if (value === null) throw new Error(`element ${n} became a password field while typing`);
+    entry.text = text; // not earlier: only now is it sure that this is no password field
     const done = `typed into [${n}] ${label}`;
-    return squash(value) === squash(text) ? done : `${done}\nwarning: the field now holds ${JSON.stringify(value.length > 6000 ? `${value.slice(0, 6000)} (cut)` : value)}`;
+    return squash(value) === squash(before + text) ? done : `${done}\nwarning: the field now holds ${JSON.stringify(value.length > 6000 ? `${value.slice(0, 6000)} (cut)` : value)}`;
+  },
+
+  async press(n, key) {
+    entry.text = key;
+    const tab = currentTab();
+    await front(tab);
+    const ask = `press ${key} in ${await onElement(tab, 'fieldLabel', [n])}`; // fails before anyone is asked
+    if (key === 'Enter') await approve(tab, n, 'do', ask, `Enter was not pressed in element ${n}`);
+    const { label, had } = await onElement(tab, 'focus', [n]);
+    let state;
+    const guard = await inField(tab, n, [
+      ...(had ? [] : [() => onElement(tab, 'toEnd', [n])]),
+      async () => { state = await press(tab, KEYS[key], n); },
+    ]);
+    if (guard && !guard.seen.includes(key)) throw new Error(`${key} was not pressed, element ${n} lost the focus or became a password field`);
+    // a page may take the focus away once it has handled the key, so a lost keyup is fine
+    if (state === 'lost' || (guard?.bad && guard.bad !== 'keyup')) {
+      throw new Error(`element ${n} got ${key} but then lost the focus or became a password field; the key may already have worked, run: sb read before trying again`);
+    }
+    await settle(tab);
+    return `pressed ${key} in [${n}] ${label}`;
+  },
+
+  async choose(n, option) {
+    const tab = currentTab();
+    await front(tab);
+    const text = squash(option);
+    entry.text = text;
+    const { label, value } = await onElement(tab, 'option', [n, text]);
+    await approve(tab, n, 'do', `choose ${JSON.stringify(text)} in ${label}`, `nothing was chosen in element ${n}`);
+    await onElement(tab, 'choose', [n, text, value]);
+    return kept(tab, n, text, `chose ${JSON.stringify(text)} in [${n}] ${label}`);
+  },
+
+  async wait(text, seconds = 30) {
+    const tab = currentTab();
+    const end = Date.now() + seconds * 1000;
+    const enough = Promise.race([sleep(seconds * 1000), new Promise((done) => { caller.once('close', done); })]);
+    for (;;) {
+      // Numbers go on from the last ones shown, so after a navigation an old number is stale, not another element.
+      const page = await Promise.race([enough, inPage(tab, 'read', tab.last, 0).catch((e) => { if (!contextLost(e)) throw e; })]);
+      if (caller.destroyed) throw new Error('the caller gave up');
+      if (page) {
+        tab.last = page.last;
+        const found = linesOf(page).filter((line) => clean(line).includes(text));
+        if (found.length) return [`title: ${page.title}`, `url: ${page.url}`, ...found].join('\n');
+      }
+      if (Date.now() >= end) throw new Error(`${JSON.stringify(text)} did not appear in ${seconds} s`);
+      await sleep(Math.min(300, end - Date.now()));
+    }
   },
 
   async upload(n, file) {
+    entry.text = file;
     const tab = currentTab();
     const stat = statSync(file, { throwIfNoEntry: false });
     if (!stat) throw new Error(`no such file: ${file}`);
@@ -305,13 +416,41 @@ async function news() {
   return [...dialogs.splice(0), ...opened.map((t) => `new tab opened, sb stays on the current one: ${t.url.slice(0, 4000) || 'about:blank'}`)];
 }
 
+/** Adds the running action to the log; returns a warning if that fails. */
+function record(result) {
+  const text = entry.command === 'type' && entry.text?.length > 200 ? `${entry.text.slice(0, 200)} (cut)` : entry.text;
+  let fd;
+  try {
+    fd = openSync(p.actions, 'a+', 0o600);
+    const { size } = fstatSync(fd);
+    const last = Buffer.alloc(1);
+    if (size) readSync(fd, last, 0, 1, size - 1);
+    const halfWritten = size && last[0] !== 10; // a crash or a full disk
+    writeFileSync(fd, `${halfWritten ? '\n' : ''}${JSON.stringify({ ...entry, text, result })}\n`);
+    return [];
+  } catch (e) {
+    return [`warning: this action is not in the log: ${e.message}`];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 async function run(cmd, args) {
+  const tab = tabs.get(current);
+  const logged = /^(open|click|type|press|choose|upload)$/.test(cmd);
+  // the commands fill in text and approval; naming them here keeps the order
+  entry = { when: new Date().toISOString(), host: URL.parse(tab?.url)?.hostname, command: cmd, target: `element ${args[0]}`, text: undefined, approval: undefined };
+  if (logged && cmd !== 'open' && tab) {
+    entry.target = await onElement(tab, 'labelAt', [args[0]]).catch(() => entry.target); // the command itself reports what is wrong
+  }
   try {
     const out = await commands[cmd](...args);
+    const warning = logged ? record('ok') : [];
     // shot prints only its path; the news waits for the next command
-    return { out: cmd === 'shot' ? out : [out, ...await news()].join('\n') };
+    return { out: cmd === 'shot' ? out : [out, ...await news(), ...warning].join('\n') };
   } catch (e) {
-    return { error: [e.message, ...await news()].join('; ') };
+    const warning = logged ? record(cmd === 'open' ? e.message.replaceAll(args[0], () => entry.target) : e.message) : [];
+    return { error: [e.message, ...await news(), ...warning].join('; ') };
   }
 }
 

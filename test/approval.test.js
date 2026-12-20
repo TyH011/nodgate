@@ -4,10 +4,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import { assertRefused, pick, sandbox, serve, waitFor } from './helpers';
+import { assertError, assertRefused, elements, pick, sandbox, serve, waitFor } from './helpers';
 
 const button = (name) => `<button onclick="log({ev:'click', id:'${name}'})">${name}</button>`;
 const pages = {
+  // like TikTok's caption: no name, and the list closes when the page loses the focus
+  '/hashtags': `<title>Hashtags</title><div role="combobox" contenteditable style="width:300px;height:40px"></div><ul id="l" hidden><li>#ai</li></ul>
+    <script>
+      const c = document.querySelector('[contenteditable]');
+      c.oninput = () => { l.hidden = !c.textContent.endsWith('#ai'); };
+      addEventListener('blur', () => { l.hidden = true; log({ ev: 'blur' }); });
+      c.onkeydown = (e) => { if (e.key !== 'Enter') return; e.preventDefault(); log({ ev: 'enter', picked: !l.hidden }); };
+    </script>`,
   '/': `<title>Site</title>${button('Publish')} ${button('Next')} <button onclick="log({ev:'click', id:'icon'})"><svg width="20" height="20"></svg></button>
     <a href="/other">Other page</a> <a href="#" onclick="log({ev:'click', id:'fake link'})">Fake link</a>
     <input aria-label="Title" onclick="log({ev:'click', id:'title'})">`,
@@ -16,6 +24,11 @@ const pages = {
   '/deep-frame': `<p>text</p>${button('Deep')}`,
   '/swap': `<title>Swap</title><button id="b" onclick="log({ev:'click', id: b.textContent})">Save</button>
     <script>addEventListener('blur', () => { b.textContent = 'Delete'; }); setTimeout(() => { b.textContent = 'Delete'; }, 4000)</script>`,
+  '/form': `<title>Form</title><form onsubmit="event.preventDefault(); log({ev:'submit'})"><input id="msg" aria-label="Message" value="hi"></form>
+    <form onsubmit="event.preventDefault(); log({ev:'submit other'})"><input aria-label="Comment"></form>
+    <select id="sel" aria-label="Privacy" onchange="log({ev:'change', value: this.selectedOptions[0].textContent})"><option>Draft<option>Public<option>Private</select>
+    <button aria-label="Message" onclick="log({ev:'click', id:'message button'})">x</button>
+    <script>msg.addEventListener('keydown', (e) => log({ ev: 'key', key: e.key }));</script>`,
   '/markup': '<title>Markup</title><button aria-label="<img src=x onerror=answer=\'once\'>" onclick="log({ev:\'click\', id:\'markup\'})">x</button>',
 };
 let web, box;
@@ -26,10 +39,13 @@ before(async () => {
   await box.ok(['start']);
 });
 after(async () => { await box?.cleanup(); web?.close(); });
-beforeEach(() => { web.log.length = 0; });
+beforeEach(() => {
+  web.log.length = 0;
+  fs.rmSync(path.join(box.home, 'allowed.json'), { force: true }); // no test may live on the "always" of another
+});
 
 const port = () => fs.readFileSync(path.join(box.profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
-const windows = async () => (await (await fetch(`http://127.0.0.1:${port()}/json`)).json()).filter((t) => t.title === 'Allow this click?');
+const windows = async () => (await (await fetch(`http://127.0.0.1:${port()}/json`)).json()).filter((t) => t.title.startsWith('Allow this'));
 const asked = () => waitFor('the approval window', async () => (await windows())[0]);
 const noWindow = () => waitFor('the approval window to close', async () => !(await windows()).length);
 
@@ -174,4 +190,141 @@ test('when the caller is gone the window closes and nothing is clicked', async (
   await noWindow();
   await box.ok(['read']);
   assert.deepEqual(clicks(), []);
+});
+
+// ---- press Enter and choose
+
+const logFile = () => fs.readFileSync(path.join(box.home, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const seen = (ev) => web.log.filter((l) => l.ev === ev);
+const inPage = async (title, expression) => {
+  const tabs = await (await fetch(`http://127.0.0.1:${port()}/json`)).json();
+  return evaluate(tabs.find((t) => t.title === title), expression);
+};
+
+test('press Enter and choose ask with their exact label, "no" stops them, "once" means once', async () => {
+  const out = await read('/form');
+  for (const [args, label, ev] of [
+    [['press', pick(out, 'Message', 'textbox').n, 'Enter'], 'press Enter in textbox "Message"', 'submit'],
+    [['choose', pick(out, 'Privacy').n, 'Public'], 'choose "Public" in combobox "Privacy"', 'change'],
+  ]) {
+    for (const [reply, approval] of [['Do not allow', 'no'], ['Allow once', 'once'], ['Do not allow', 'no']]) {
+      const before = seen(ev).length;
+      const run = box.sb(args);
+      const w = await asked();
+      const text = await evaluate(w, 'document.body.innerText');
+      assert.ok(text.includes(label), text);
+      assert.match(text, /site\.test/);
+      assert.equal(seen(ev).length, before);
+      await answer(w, reply);
+      const r = await run;
+      if (approval === 'no') assertRefused(r, /did not allow/);
+      else {
+        assert.equal(r.code, 0, r.err);
+        await waitFor(ev, () => seen(ev).length === 1);
+      }
+      await noWindow();
+      const e = logFile().at(-1);
+      assert.deepEqual([e.command, e.host, e.approval, e.result === 'ok'], [args[0], 'site.test', approval, approval === 'once']);
+    }
+    assert.equal(seen(ev).length, 1);
+  }
+  assert.equal(seen('key').length, 1);
+});
+
+test('the other keys do not ask', async () => {
+  const { n } = pick(await read('/form'), 'Message', 'textbox');
+  for (const key of ['Escape', 'ArrowUp', 'ArrowDown']) await box.ok(['press', n, key], { timeout: 10_000 });
+  await waitFor('the keys', () => seen('key').length === 3);
+  assert.ok(!('approval' in logFile().at(-1)));
+});
+
+test('"always" for Enter or an option covers nothing else', async () => {
+  const out = await read('/form');
+  const message = pick(out, 'Message', 'textbox').n;
+  const privacy = pick(out, 'Privacy').n;
+  for (const args of [['press', message, 'Enter'], ['choose', privacy, 'Public']]) {
+    const run = box.sb(args);
+    await answer(await asked(), 'Always allow on this site');
+    assert.equal((await run).code, 0);
+    await noWindow();
+    assert.equal(logFile().at(-1).approval, 'always');
+    await box.ok(args, { timeout: 10_000 });
+    assert.equal(logFile().at(-1).approval, 'remembered');
+  }
+  const before = web.log.length;
+  for (const args of [['choose', privacy, 'Private'], ['press', pick(out, 'Comment').n, 'Enter'], ['click', pick(out, 'Message', 'button').n]]) {
+    const run = box.sb(args);
+    await answer(await asked(), 'Do not allow');
+    assertRefused(await run, /did not allow/);
+    await noWindow();
+  }
+  await box.ok(['read']);
+  assert.equal(web.log.length, before);
+});
+
+test('an option, select or field that changed while the user was deciding is not used', async () => {
+  for (const [what, change] of [
+    [['choose', 'Privacy', 'Private'], "sel.options[2].textContent = 'Delete all'"],
+    [['choose', 'Privacy', 'Private'], "sel.options[2].disabled = true"],
+    [['choose', 'Privacy', 'Private'], "sel.options[2].value = 'everyone'"],
+    [['choose', 'Privacy', 'Private'], "sel.add(new Option('Delete all'), 2)"],
+    [['choose', 'Privacy', 'Private'], "sel.setAttribute('aria-label', 'Account')"],
+    [['press', 'Message', 'Enter'], "msg.setAttribute('aria-label', 'Password hint')"],
+    [['press', 'Message', 'Enter'], "msg.type = 'password'"],
+    [['press', 'Message', 'Enter'], "msg.replaceWith(msg.cloneNode())"],
+  ]) {
+    const out = await read('/form');
+    web.log.length = 0;
+    const run = box.sb([what[0], elements(out).find((e) => e.name === what[1] && e.role !== 'button').n, what[2]]);
+    const w = await asked();
+    await inPage('Form', `${change}; 1`);
+    await answer(w, 'Allow once');
+    const r = await run;
+    await noWindow();
+    await box.ok(['read']);
+    if (change.startsWith('sel.add')) { // the right option only moved: taking it is fine, its neighbour is not
+      assert.deepEqual(seen('change').map((l) => l.value), r.code ? [] : ['Private']);
+    } else {
+      assertError(r);
+      assert.deepEqual(web.log, [], change);
+    }
+  }
+});
+
+test('when the caller is gone, Enter is not pressed', async () => {
+  const run = box.sb(['press', pick(await read('/form'), 'Message', 'textbox').n, 'Enter'], { timeout: 4000 });
+  run.catch(() => {});
+  await asked();
+  await assert.rejects(run, /did not finish/);
+  await noWindow();
+  await box.ok(['read']);
+  assert.deepEqual(web.log, []);
+  const e = await waitFor('the log line', () => { const l = logFile().at(-1); return l.command === 'press' && l.result !== 'ok' && l; });
+  assert.equal(e.approval, 'no answer');
+});
+
+test('closing the window stops Enter and choose, and is logged as "no"', async () => {
+  const out = await read('/form');
+  for (const args of [['press', pick(out, 'Message', 'textbox').n, 'Enter'], ['choose', pick(out, 'Privacy').n, 'Public']]) {
+    const run = box.sb(args);
+    await fetch(`http://127.0.0.1:${port()}/json/close/${(await asked()).id}`);
+    assertRefused(await run, /did not allow/);
+    await noWindow();
+    const e = logFile().at(-1);
+    assert.deepEqual([e.command, e.approval], [args[0], 'no']);
+  }
+  await box.ok(['read']);
+  assert.deepEqual(web.log, []);
+});
+
+// A headless page never loses the focus, so only a visible Chrome can fail here: set SB_HEADLESS to '0' in test/helpers.
+test('a list of suggestions stays open while the user decides', async () => {
+  const { n } = pick(await read('/hashtags'), '');
+  await box.ok(['type', '--add', n, '#ai']);
+  await box.ok(['wait', '| #ai', '5']);
+  const run = box.sb(['press', n, 'Enter']);
+  await answer(await asked(), 'Allow once');
+  assert.equal((await run).code, 0);
+  const enter = await web.logged('Enter', (l) => l.ev === 'enter');
+  assert.deepEqual([enter.picked, web.log.filter((l) => l.ev === 'blur').length], [true, 0]);
 });

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SITES, chromeArgs, claimProfile, findChrome, paths } from '../src/common.js';
+import { KEYS, SITES, chromeArgs, claimProfile, clean, findChrome, paths } from '../src/common.js';
 
 const USAGE = `usage:
   sb login               sign in by hand, then close the window
@@ -15,20 +15,21 @@ const USAGE = `usage:
                          the last read; without the page text; with the address
                          of each link
   sb click <n>
-  sb type <n> <text>
+  sb type [--add] <n> <text>
+                         replaces what is in the field; --add puts the text after it
+  sb press <n> <key>     keys: ${Object.keys(KEYS).join(', ')}
+  sb choose <n> <option> picks an option of a dropdown by its text
   sb upload <n> <file>
+  sb wait <text> [seconds]
+                         waits until the page shows the text; 30 s, or up to 120
   sb shot [path]
+  sb log [count]         the last actions; 20, or as many as you say
   sb watch <url>         download a video and make sheets of its frames`;
 
 // command -> [fewest, most] arguments
 const ARGS = { login: [0, 0], start: [0, 0], stop: [0, 0], status: [0, 0], open: [1, 1], read: [0, 3],
-  click: [1, 1], type: [2, 2], upload: [2, 2], shot: [0, 1], watch: [1, 1] };
-
-// Page text is untrusted: drop control, text-direction and invisible characters before the terminal sees them.
-const clean = (s) => s.replace(/\t/g, ' ')
-  .replace(/(?!\n)\p{Cc}|[\u061c\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '')
-  // the zero-width joiner stays only inside emoji like the family one
-  .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d|\u200d(?!\p{Extended_Pictographic})/gu, '');
+  click: [1, 1], type: [2, 2], press: [2, 2], choose: [2, 2], upload: [2, 2],
+  wait: [1, 2], shot: [0, 1], log: [0, 1], watch: [1, 1] };
 
 function fail(message, code = 1) {
   console.error(`sb: ${clean(message.replace(/\s*\n\s*/g, ' '))}`);
@@ -110,6 +111,21 @@ async function watch(url) {
   return `video: ${video}\nlength: ${Math.round(seconds)} s\nframes: ${join(dir, 'frames-*.jpg')} (one every ${every} s, left to right, top to bottom)`;
 }
 
+/** The last actions, one line each. */
+function log(count = 20) {
+  const file = paths().actions;
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+  const actions = lines.flatMap((line) => {
+    try {
+      const { when, host, command, target, text, approval, result } = JSON.parse(line);
+      return [[when.replace(/\.\d+Z$/, 'Z'), host, command, target, text !== undefined && JSON.stringify(text),
+        approval && `(approval: ${approval})`, `-> ${result}`].filter(Boolean).join(' ').replace(/\s*\n\s*/g, ' ')];
+    } catch { return []; }
+  });
+  const damaged = lines.length - actions.length;
+  return [...actions.slice(-count), ...(damaged ? [`(damaged lines skipped: ${damaged})`] : [])].join('\n') || 'nothing logged yet';
+}
+
 async function main([cmd, ...args]) {
   if (/^(help|--help|-h)$/.test(cmd)) return console.log(USAGE);
   if (!cmd) {
@@ -118,10 +134,17 @@ async function main([cmd, ...args]) {
     return;
   }
   if (!Object.hasOwn(ARGS, cmd)) return fail(`unknown command ${cmd}, run: sb help`, 2);
+  const add = cmd === 'type' && args[0] === '--add';
+  if (add) args.shift();
   const [least, most] = ARGS[cmd];
   if (args.length < least || args.length > most) return fail(`wrong number of arguments for ${cmd}, run: sb help`, 2);
-  if (/^(click|type|upload)$/.test(cmd) && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not an element number: ${args[0]}`, 2);
+  if (/^(click|type|press|choose|upload)$/.test(cmd) && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not an element number: ${args[0]}`, 2);
   if (cmd === 'read' && !args.every((a) => /^--(new|buttons|links)$/.test(a))) return fail('read takes only --new, --buttons and --links', 2);
+  if (cmd === 'press' && !Object.hasOwn(KEYS, args[1])) return fail(`not a key sb can press (${Object.keys(KEYS).join(', ')}): ${args[1]}`, 2);
+  if (cmd === 'wait' && !args[0]) return fail('wait needs a text to look for', 2);
+  if (cmd === 'wait' && args.length > 1 && !(/^[1-9]\d{0,2}$/.test(args[1]) && args[1] <= 120)) return fail(`not a number of seconds from 1 to 120: ${args[1]}`, 2);
+  if (cmd === 'log' && args.length && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not a number of actions: ${args[0]}`, 2);
+  if (add) args.push('--add');
   // relative paths mean the caller's directory, not the daemon's
   if (cmd === 'upload') args[1] = resolve(args[1]);
   if (cmd === 'shot' && args.length) args[0] = resolve(args[0]);
@@ -130,8 +153,9 @@ async function main([cmd, ...args]) {
     const out = cmd === 'login' ? await login()
       : cmd === 'start' ? await start()
         : cmd === 'watch' ? await watch(args[0])
-          // a click may wait 5 minutes for approval
-          : await request(cmd, args, cmd === 'status' ? 5000 : cmd === 'click' ? 480000 : 180000);
+          : cmd === 'log' ? log(args[0])
+            // these may wait 5 minutes for approval
+            : await request(cmd, args, cmd === 'status' ? 5000 : /^(click|press|choose)$/.test(cmd) ? 480000 : 180000);
     console.log(clean(out));
   } catch (e) {
     if (!(e instanceof NotRunning) || !/^(status|stop)$/.test(cmd)) return fail(e.message);

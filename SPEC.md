@@ -37,6 +37,11 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 | `sb read` | prints title, URL, visible text, and visible interactive elements, each as `[n] role "name"` plus its value or state. File inputs are listed even when hidden. Covers open shadow roots and same-origin iframes. Never prints the value of a password field |
 | `sb click <n>` | scrolls into view and clicks with real CDP mouse events |
 | `sb type <n> <text>` | focuses, replaces the existing content, types. Works for input, textarea and contenteditable. Refuses password fields |
+| `sb type --add <n> <text>` | like `type`, but puts the text at the end and keeps what is there. `--add` counts only as the first argument |
+| `sb press <n> <key>` | focuses field n (same fields as `type`, same refusals) and presses one key with real CDP key events: `Enter`, `Escape`, `ArrowUp` or `ArrowDown`. Other keys are a usage error. The caret goes to the end first, unless the field already has the focus. Refuses date and time fields, where an arrow would change the value. If a handler moves the focus during the key, the other field must get neither the character nor the form submit |
+| `sb choose <n> <option>` | picks an option of a `<select>` by its visible text (whitespace collapsed, exact, case-sensitive) and fires `input` and `change`. Errors when n is not a `<select>`, is disabled, is `multiple`, or when no option, a disabled one, or more than one matches; the error for no match lists the options, cut if long. An `<option label>` is matched by its label. If the page does not keep the choice: exit 1 |
+| `sb wait <text> [seconds]` | waits until a line of `sb read` contains the text (case-sensitive), then prints title, URL and only the matching lines. Default 30 s, at most 120. On timeout: `"<text>" did not appear in <s> s`, exit 1. Does not change what `read --new` compares with, and survives a navigation while it waits. Never matches its own title/url lines. Numbers it prints work at once. Empty text, or seconds that are not a whole number from 1 to 120, are usage errors |
+| `sb log [count]` | prints the last actions, newest last, default 20. Works without the daemon. A count below 1 is a usage error |
 | `sb upload <n> <file>` | `DOM.setFileInputFiles` on file input n with the absolute path; no size limit. Errors if the file is missing, is not a regular file, or n is not a file input |
 | `sb shot [path]` | PNG of the visible page; prints the absolute path |
 | `sb watch <url>` | runs yt-dlp (never with the user's config or cookies) and ffmpeg, without the daemon. Saves `video.mp4` and sheets of 10 frames in `<data dir>/watched/`; one frame a second, at most 300 |
@@ -73,9 +78,34 @@ profile. Linux only. Node >= 22.2, plain JavaScript (ESM), zero npm dependencies
 
 - `click` asks the person first, in a window that no `sb` command can reach. It fails closed: everything
   needs approval except text fields, `<a>` links to another http(s) page, and loopback hosts.
+- The page does not notice the window: it keeps the focus, so a list of suggestions stays open.
 - Answers: no, once, always. Closing the window, 5 minutes of silence, or a caller that is gone mean no.
 - "Always" is kept in `<data dir>/allowed.json` by host, role and name. Unnamed elements cannot get it.
 - After approval every check on the element runs again, so a button that changed meanwhile is stale.
+
+- `press Enter` and `choose` ask too, with labels `press Enter in <role> "<name>"` and
+  `choose "<option>" in <role> "<name>"`; "always" is remembered under that whole label. The other keys do
+  not ask. All checks run again after approval, and `choose` never picks an option that changed meanwhile.
+
+## Date and time fields
+
+`type` also works on `<input>` of type date, time, datetime-local, month and week, with the value in the
+HTML format (`2026-12-31`, `18:30`). It sets the value and fires `input` and `change`. A value the field
+does not take is an error that names the format, and leaves the old value. `""` clears. `--add` is refused, and so are disabled and read-only fields.
+
+## Log
+
+`<data dir>/log.jsonl`, mode 0600, one JSON object per line: `when` (ISO), `host`, `command`, `target`
+(label, or the URL for `open`), `text` (for type, at most 200 characters, then ` (cut)`; the file path for
+upload; the key; the option), `approval` (`once`, `always`, `remembered`, `no`, `no answer`, or absent when
+none was needed), `result` (`ok` or the error). Logged: open, click, type, press, choose, upload, also when
+they fail. `read`, `wait`, `shot`, `status` are not. URLs are logged without query and fragment, which can hold
+tokens, and without user name and password. Text meant for a password field is never logged; when a `type` fails, its
+text is not logged at all. Closing the approval window is `no`; silence or a caller that is gone is `no answer`.
+Each entry starts on a new line even after a half-written one. If the log cannot be written the action's reply
+gets a `warning:` line; the action itself is not undone or repeated.
+`sb log` prints one line per action and strips untrusted characters like every other output. A damaged line
+in the file is skipped and counted, not fatal.
 
 ## Not included
 

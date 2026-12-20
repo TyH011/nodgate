@@ -11,6 +11,20 @@ export const SITES = {
   instagram: 'https://www.instagram.com',
 };
 
+/** The keys of sb press, as CDP wants them. */
+export const KEYS = {
+  Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+  Escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
+  ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 },
+  ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 },
+};
+
+// Page text is untrusted: drop control, text-direction and invisible characters before the terminal sees them.
+export const clean = (s) => s.replace(/\t/g, ' ')
+  .replace(/(?!\n)\p{Cc}|[\u061c\u180e\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '')
+  // the zero-width joiner stays only inside emoji like the family one
+  .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d|\u200d(?!\p{Extended_Pictographic})/gu, '');
+
 export function paths() {
   const dir = resolve(process.env.SB_HOME
     || join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'social-browser'));
@@ -20,7 +34,7 @@ export function paths() {
   const sock = join(home, 'sb.sock');
   if (Buffer.byteLength(sock) > 107) throw new Error(`data dir path is too long for a Unix socket: ${home}`);
   return { home, sock, profile: join(home, 'profile'), log: join(home, 'daemon.log'), shots: join(home, 'shots'),
-    allowed: join(home, 'allowed.json'), watched: join(home, 'watched') };
+    allowed: join(home, 'allowed.json'), actions: join(home, 'log.jsonl'), watched: join(home, 'watched') };
 }
 
 export function findChrome() {

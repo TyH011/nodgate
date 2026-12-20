@@ -9,6 +9,7 @@ export function install() {
     file: 'file', submit: 'button', button: 'button', reset: 'button', image: 'button', color: 'button' };
   const TAG_ROLES = { A: 'link', BUTTON: 'button', SUMMARY: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', LABEL: 'label' };
   const TEXT_INPUTS = new Set(['text', 'search', 'email', 'tel', 'url', 'number']);
+  const DATES = { date: 'YYYY-MM-DD', time: 'HH:MM', 'datetime-local': 'YYYY-MM-DDTHH:MM', month: 'YYYY-MM', week: 'YYYY-Www, for example 2026-W05' };
   const NO_TEXT = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'SELECT', 'svg', 'VIDEO', 'AUDIO', 'CANVAS', 'OBJECT']);
   // characters per read, sized for an AI reader
   const MAX_TEXT = 50000;
@@ -43,6 +44,7 @@ export function install() {
     return passwords.has(el);
   }
   const isEditor = (el) => el.isContentEditable && !el.parentElement?.isContentEditable;
+  const isTextField = (el) => el.tagName === 'TEXTAREA' || isEditor(el) || (el.tagName === 'INPUT' && TEXT_INPUTS.has(el.type));
   const isPushButton = (el) => el.tagName === 'INPUT' && INPUT_ROLES[el.type] === 'button';
   const hasBox = (el) => [...el.getClientRects()].some((r) => r.width && r.height);
   const visible = (el) => hasBox(el) && getComputedStyle(el).visibility === 'visible';
@@ -99,7 +101,7 @@ export function install() {
   const identity = (el, label = labelOf(el)) => JSON.stringify([label, el.getAttribute('href'), el.ownerDocument.URL, location.href]);
 
   function valueOf(el) {
-    if (el.tagName === 'SELECT') return [...el.selectedOptions].map((o) => oneLine(o.text)).join(', ');
+    if (el.tagName === 'SELECT') return [...el.selectedOptions].map((o) => oneLine(o.label)).join(', ');
     return isEditor(el) ? el.innerText.replace(/\n$/, '') : el.value;
   }
 
@@ -120,7 +122,9 @@ export function install() {
     return s.join(' ');
   }
 
-  function read() {
+  /** New numbers start above `from`. */
+  function read(from = 0) {
+    lastNumber = Math.max(lastNumber, from);
     const before = new Map([...refs].map(([n, { el, id }]) => [el, { n, id }]));
     refs = new Map();
     const elements = [];
@@ -189,7 +193,7 @@ export function install() {
     walk(docElement(document), false, false);
     if (cutElements) notes.push(`(cut) ${cutElements} more elements`);
     if (broken) notes.push(`(${broken} elements could not be read)`);
-    return { ...info(), elements, links, notes, text: text.join('').split('\n').map(oneLine).filter(Boolean) };
+    return { ...info(), last: lastNumber, elements, links, notes, text: text.join('').split('\n').map(oneLine).filter(Boolean) };
   }
 
   const info = () => ({ title: cut(oneLine(docTitle(document)), 500), url: cut(location.href, 4000) });
@@ -226,6 +230,12 @@ export function install() {
     return [r.left + frame.clientLeft + parseFloat(css.paddingLeft), r.top + frame.clientTop + parseFloat(css.paddingTop)];
   }
 
+  /** Where the window that el is in starts on the top page. */
+  function offsetOf(el) {
+    const offsets = framesOf(el).map(frameOffset);
+    return [0, 1].map((i) => offsets.reduce((sum, offset) => sum + offset[i], 0));
+  }
+
   /** Innermost element at a point of the top page, through shadow roots and same-origin frames. */
   function elementAt(x, y) {
     for (let root = document; ;) {
@@ -253,6 +263,7 @@ export function install() {
   }
 
   let release = () => null;
+  let lastKey; // the last keydown the guard let through
 
   /** Blocks these events wherever allowed(event) is false, until sb.release() reports { seen, bad }. */
   function guard(el, types, allowed) {
@@ -263,14 +274,16 @@ export function install() {
       targets.add(w);
       for (let i = 0; i < w.length; i++) add(w[i]);
     })(window);
-    const seen = new Set(); // event types that reached el
+    const seen = new Set(); // event types and keys that reached el
     let bad = null;
     let input; // the last beforeinput let through
     const check = (e) => {
       if (!e.isTrusted) return;
       if (!bad && allowed(e)) {
         seen.add(e.type);
+        if (e.key) seen.add(e.key);
         if (e.type === 'beforeinput') input = e;
+        if (e.type === 'keydown') lastKey = e;
         return;
       }
       bad ||= e.type;
@@ -305,46 +318,53 @@ export function install() {
       clearTimeout(timer);
       for (const [target, type, fn] of listeners) target.removeEventListener(type, fn, { capture: true });
       release = () => null;
-      return { seen: seen.size > 0, bad };
+      return { seen: [...seen], bad };
     };
   }
 
-  async function point(n) {
-    let el = get(n);
-    if (isFile(el)) throw new Error(`element ${n} is a file input, use: sb upload ${n} <file>`);
-    if (el.tagName === 'SELECT') throw new Error(`element ${n} is a dropdown (<select>), sb cannot operate it yet`);
-    if (el.matches(':disabled')) throw new Error(`element ${n} is disabled`);
-    if (framesOf(el).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, sb cannot click it safely`);
+  /** Scrolls el into view and waits for animations to settle, so that it is where we measure it. */
+  async function show(el) {
     el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
-    // wait for animations to settle, so the click lands where we measured
     const where = () => { const r = el.getBoundingClientRect(); return `${r.x},${r.y},${r.width},${r.height}`; };
     for (let i = 0, before; i < 40 && before !== where(); i++) {
       before = where();
       await new Promise((r) => setTimeout(r, 50));
     }
+  }
+
+  async function point(n) {
+    let el = get(n);
+    if (isFile(el)) throw new Error(`element ${n} is a file input, use: sb upload ${n} <file>`);
+    if (el.tagName === 'SELECT') throw new Error(`element ${n} is a dropdown (<select>), use: sb choose ${n} <option>`);
+    if (el.matches(':disabled')) throw new Error(`element ${n} is disabled`);
+    if (framesOf(el).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, sb cannot click it safely`);
+    await show(el);
     el = get(n);
     if (!visible(el)) throw new Error('stale');
+    const [dx, dy] = offsetOf(el);
     let blocker;
     for (const r of el.getClientRects()) {
       for (const [fx, fy] of [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]]) {
-        let x = r.left + r.width * fx;
-        let y = r.top + r.height * fy;
-        for (const f of framesOf(el)) {
-          const [dx, dy] = frameOffset(f);
-          x += dx;
-          y += dy;
-        }
+        const x = dx + r.left + r.width * fx;
+        const y = dy + r.top + r.height * fy;
         const hit = elementAt(x, y);
         const target = hit && activated(hit, el);
-        if (target === el) {
-          // where the element is, as fractions of the window, for the approval screenshot
-          const box = [(x - r.width * fx) / innerWidth, (y - r.height * fy) / innerHeight, r.width / innerWidth, r.height / innerHeight];
-          return { x, y, box, label: labelOf(el) };
-        }
+        if (target === el) return { x, y, label: labelOf(el) };
         blocker ||= target;
       }
     }
     throw new Error(`element ${n} cannot be clicked, ${blocker ? `it is covered by ${labelOf(blocker)}` : 'it is outside the window'}`);
+  }
+
+  /** Where element n is, as [left, top, width, height] in fractions of the window, for the approval screenshot. */
+  async function mark(n) {
+    if (framesOf(get(n)).some(distorted)) throw new Error(`element ${n} is in a scaled or transformed frame, sb cannot show it for approval`);
+    await show(get(n));
+    const el = get(n);
+    if (!visible(el)) throw new Error('stale');
+    const [dx, dy] = offsetOf(el);
+    const r = el.getBoundingClientRect();
+    return [(dx + r.left) / innerWidth, (dy + r.top) / innerHeight, r.width / innerWidth, r.height / innerHeight];
   }
 
   /** The label a person must approve before a click; null for text fields and plain links to another page. */
@@ -353,8 +373,7 @@ export function install() {
     const page = (url) => url.split('#')[0];
     const link = el.tagName === 'A' && roleOf(el) === 'link' && /^https?:$/.test(el.protocol)
       && page(el.href) !== page(el.ownerDocument.URL);
-    const field = el.tagName === 'TEXTAREA' || isEditor(el) || (el.tagName === 'INPUT' && TEXT_INPUTS.has(el.type));
-    return link || field ? null : labelOf(el);
+    return link || isTextField(el) ? null : labelOf(el);
   }
 
   /** After the mouse has moved to x,y: checks that el is still there, and guards the press. */
@@ -372,21 +391,28 @@ export function install() {
 
   const hasFocus = (el) => [el, ...framesOf(el)].every((x) => x.getRootNode().activeElement === x);
 
-  function focus(n) {
+  function refusePassword(el, n) {
+    if (isPassword(el)) throw new Error(`element ${n} is a password field, sign in by hand with: sb login`);
+  }
+
+  /** Element n, if sb may type into it. */
+  function field(n) {
     const el = get(n);
-    const refusePassword = () => {
-      if (isPassword(el)) throw new Error(`element ${n} is a password field, sign in by hand with: sb login`);
-    };
-    refusePassword();
-    const typable = el.tagName === 'TEXTAREA' || isEditor(el) || (el.tagName === 'INPUT' && TEXT_INPUTS.has(el.type));
-    if (!typable || el.matches(':disabled') || el.readOnly) throw new Error(`element ${n} is not an editable text field`);
+    refusePassword(el, n);
+    if (!isTextField(el) || el.matches(':disabled') || el.readOnly) throw new Error(`element ${n} is not an editable text field`);
+    return el;
+  }
+
+  function focus(n) {
+    const el = field(n);
     const label = labelOf(el);
+    const had = hasFocus(el);
     el.scrollIntoView({ behavior: 'instant', block: 'center' });
     el.focus();
-    refusePassword(); // focusing can change the type
+    refusePassword(el, n); // focusing can change the type
     if (!hasFocus(el)) throw new Error(`element ${n} did not take the focus`);
-    guard(el, ['keydown', 'keypress', 'beforeinput'], (e) => e.composedPath().includes(el) && hasFocus(el) && !isPassword(el));
-    return label;
+    guard(el, ['keydown', 'keypress', 'beforeinput', 'keyup'], (e) => e.composedPath().includes(el) && hasFocus(el) && !isPassword(el));
+    return { label, had };
   }
 
   /** Runs before every typing step. The label may change while typing, so get() is too strict here. */
@@ -394,6 +420,67 @@ export function install() {
     const { el } = refs.get(n);
     if (isPassword(el)) throw new Error(`element ${n} became a password field, typing stopped`);
     if (!el.isConnected || !hasFocus(el)) throw new Error(`element ${n} lost the focus, typing stopped`);
+  }
+
+  /** Moves the caret of the focused field n to its end, without a key that the page would see. Unlike setSelectionRange() this also works for email and number. */
+  function toEnd(n) {
+    refs.get(n).el.ownerDocument.getSelection().modify('move', 'forward', 'documentboundary');
+  }
+
+  /** After a keydown in field n: should its character follow, did the page handle the key itself, or did n lose the focus? */
+  function afterKey(n) {
+    const { el } = refs.get(n);
+    if (lastKey?.defaultPrevented) return 'handled';
+    return el.isConnected && hasFocus(el) && !isPassword(el) ? 'type' : 'lost';
+  }
+
+  /** Scripts of the page may wrap these setters (React does), but in this isolated world they are the browser's own. */
+  function set(el, key, value) {
+    el[key] = value;
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  /** Sets date or time field n and returns its label and new value; null if n is another kind of field. */
+  function typeDate(n, text, add) {
+    const el = get(n);
+    if (el.tagName !== 'INPUT' || !Object.hasOwn(DATES, el.type)) return null;
+    refusePassword(el, n);
+    if (el.matches(':disabled') || el.readOnly) throw new Error(`element ${n} is not an editable ${el.type} field`);
+    if (add) throw new Error(`element ${n} is a ${el.type} field, --add does not work there`);
+    const probe = el.cloneNode(); // a wrong value would empty the real field
+    probe.value = text;
+    if (text && !(probe.value && probe.validity.valid)) {
+      const limits = ['min', 'max', 'step'].filter((a) => attr(el, a)).map((a) => `${a}=${quote(attr(el, a))}`).join(' ');
+      throw new Error(`element ${n} does not take this value, it needs a ${el.type} as ${DATES[el.type]}${limits && `, within ${limits}`}`);
+    }
+    const label = labelOf(el);
+    set(el, 'value', probe.value);
+    return { label, value: probe.value };
+  }
+
+  /** The one option of dropdown n that shows this text. */
+  function findOption(n, text) {
+    const el = get(n);
+    if (el.tagName !== 'SELECT') throw new Error(`element ${n} is not a dropdown (<select>)`);
+    if (el.matches(':disabled')) throw new Error(`element ${n} is disabled`);
+    if (el.multiple) throw new Error(`element ${n} takes more than one option, sb cannot operate it`);
+    if (!visible(el)) throw new Error('stale');
+    const shown = [...el.options].filter((o) => getComputedStyle(o).display !== 'none');
+    const found = shown.filter((o) => oneLine(o.label) === text);
+    if (!found.length) throw new Error(`element ${n} has no option ${quote(text)}, it has: ${cut(shown.map((o) => quote(oneLine(o.label))).join(', '), 2000)}`);
+    if (found.length > 1) throw new Error(`element ${n} has ${found.length} options ${quote(text)}, sb cannot tell them apart`);
+    if (found[0].matches(':disabled')) throw new Error(`option ${quote(text)} of element ${n} is disabled`);
+    return found[0];
+  }
+
+  const option = (n, text) => ({ value: findOption(n, text).value, label: labelOf(get(n)) });
+
+  /** value is what option() returned before the approval. */
+  function choose(n, text, value) {
+    const found = findOption(n, text);
+    if (found.value !== value) throw new Error('stale');
+    set(get(n), 'selectedIndex', found.index);
   }
 
   function fileInput(n) {
@@ -407,11 +494,18 @@ export function install() {
     return isPassword(el) ? null : valueOf(el);
   }
 
+  /** What a field holds after sb set it; null if the page replaced the field. */
+  const held = (n) => (refs.get(n).el.isConnected ? valueAt(n) : null);
+
+  const labelAt = (n) => labelOf(get(n));
+  const fieldLabel = (n) => labelOf(field(n));
+
   /** After sb open: old numbers must not work, even if the document stayed. */
   function opened() {
     refs = new Map();
     return info();
   }
 
-  globalThis.sb = { read, info, opened, point, approval, aim, focus, typing, fileInput, valueAt, release: () => release() };
+  globalThis.sb = { read, info, opened, labelAt, point, mark, approval, aim, fieldLabel, focus, typing, toEnd, afterKey, typeDate,
+    option, choose, fileInput, valueAt, held, release: () => release() };
 }

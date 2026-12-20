@@ -140,8 +140,8 @@ export function elements(out) {
   });
 }
 
-export function pick(out, name) {
-  const found = elements(out).filter((e) => e.name.trim() === name);
+export function pick(out, name, role) {
+  const found = elements(out).filter((e) => e.name.trim() === name && (!role || e.role === role));
   assert.equal(found.length, 1, `expected one element named "${name}" in:\n${out}`);
   return found[0];
 }
