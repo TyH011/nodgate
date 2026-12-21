@@ -50,7 +50,7 @@ profile. Linux, macOS and Windows. Node >= 22.2, plain JavaScript (ESM), zero np
 | `nodgate login` | see above |
 | `nodgate start` / `nodgate stop` | start or stop daemon and Chrome; stopping closes Chrome cleanly so logins are saved |
 | `nodgate status` | `running` or `not running`; exit 0 / 1 |
-| `nodgate open <site or url>` | `youtube` = https://studio.youtube.com, `tiktok` = https://www.tiktok.com/tiktokstudio, `instagram` = https://www.instagram.com. One tab is kept per site and reused. Also accepts http(s) URLs (reusing the current tab); refuses every other scheme. Makes that tab current, waits for load, prints title and URL |
+| `nodgate open <site or url>` | `youtube` = https://studio.youtube.com, `tiktok` = https://www.tiktok.com/tiktokstudio, `instagram` = https://www.instagram.com. One tab is kept per site and reused. Also accepts http(s) URLs (reusing the current tab); refuses every other scheme. Makes that tab current, waits for load, prints title and URL. A page that does not load is an error (`cannot open <url>: ...`), also when Chrome reports nothing and only shows its error page |
 | `nodgate read` | prints title, URL, visible text, and visible interactive elements, each as `[n] role "name"` plus its value or state. File inputs are listed even when hidden. Covers open shadow roots and same-origin iframes. Never prints the value of a password field |
 | `nodgate click <n>` | scrolls into view and clicks with real CDP mouse events |
 | `nodgate scroll <n>` | scrolls element n into view like click does, then prints `scrolled to [n] <label>`. Clicks, types and presses nothing, needs no approval and is not logged. A stale or unknown number is an error |

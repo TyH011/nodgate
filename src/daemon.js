@@ -287,6 +287,8 @@ const commands = {
     }
     const done = await loaded(tab);
     const { title, url: at } = await inPage(tab, switchOnly ? 'info' : 'opened');
+    // Opening again a URL that just failed, Chrome may report no error and keep its error page
+    if (!switchOnly && at.startsWith('chrome-error:')) throw new Error(`cannot open ${url}: Chrome shows its error page`);
     return [`title: ${title}`, `url: ${at}`, ...(done ? [] : [`(still loading after ${LOAD_MS / 1000} s)`])].join('\n');
   },
 
