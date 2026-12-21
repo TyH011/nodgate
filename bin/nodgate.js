@@ -18,18 +18,19 @@ const USAGE = `usage:
   nodgate click <n>
   nodgate type [--add] <n> <text>
                               replaces what is in the field; --add puts the text after it
+  nodgate scroll <n>          brings element n into view; clicks and types nothing
   nodgate press <n> <key>     keys: ${Object.keys(KEYS).join(', ')}
   nodgate choose <n> <option> picks an option of a dropdown by its text
   nodgate upload <n> <file>
   nodgate wait <text> [seconds]
-                              waits until the page shows the text; 30 s, or up to 120
+                              waits until the page shows the text; 30 s, or up to 600
   nodgate shot [path]
   nodgate log [count]         the last actions; 20, or as many as you say
   nodgate watch <url>         download a video and make sheets of its frames`;
 
 // command -> [fewest, most] arguments
 const ARGS = { login: [0, 0], start: [0, 0], stop: [0, 0], status: [0, 0], open: [1, 1], read: [0, 3],
-  click: [1, 1], type: [2, 2], press: [2, 2], choose: [2, 2], upload: [2, 2],
+  click: [1, 1], scroll: [1, 1], type: [2, 2], press: [2, 2], choose: [2, 2], upload: [2, 2],
   wait: [1, 2], shot: [0, 1], log: [0, 1], watch: [1, 1] };
 
 function fail(message, code = 1) {
@@ -168,11 +169,11 @@ async function main([cmd, ...args]) {
   if (add) args.shift();
   const [least, most] = ARGS[cmd];
   if (args.length < least || args.length > most) return fail(`wrong number of arguments for ${cmd}, run: nodgate help`, 2);
-  if (/^(click|type|press|choose|upload)$/.test(cmd) && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not an element number: ${args[0]}`, 2);
+  if (/^(click|scroll|type|press|choose|upload)$/.test(cmd) && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not an element number: ${args[0]}`, 2);
   if (cmd === 'read' && !args.every((a) => /^--(new|buttons|links)$/.test(a))) return fail('read takes only --new, --buttons and --links', 2);
   if (cmd === 'press' && !Object.hasOwn(KEYS, args[1])) return fail(`not a key nodgate can press (${Object.keys(KEYS).join(', ')}): ${args[1]}`, 2);
   if (cmd === 'wait' && !args[0]) return fail('wait needs a text to look for', 2);
-  if (cmd === 'wait' && args.length > 1 && !(/^[1-9]\d{0,2}$/.test(args[1]) && args[1] <= 120)) return fail(`not a number of seconds from 1 to 120: ${args[1]}`, 2);
+  if (cmd === 'wait' && args.length > 1 && !(/^[1-9]\d{0,2}$/.test(args[1]) && args[1] <= 600)) return fail(`not a number of seconds from 1 to 600: ${args[1]}`, 2);
   if (cmd === 'log' && args.length && !/^[1-9]\d{0,8}$/.test(args[0])) return fail(`not a number of actions: ${args[0]}`, 2);
   if (add) args.push('--add');
   // relative paths mean the caller's directory, not the daemon's
@@ -185,7 +186,7 @@ async function main([cmd, ...args]) {
         : cmd === 'watch' ? await watch(args[0])
           : cmd === 'log' ? log(args[0])
             // these may wait 5 minutes for approval
-            : await request(cmd, args, cmd === 'status' ? 5000 : /^(click|press|choose)$/.test(cmd) ? 480000 : 180000);
+            : await request(cmd, args, cmd === 'status' ? 5000 : /^(click|press|choose)$/.test(cmd) ? 480000 : cmd === 'wait' ? Math.max(180000, (args[1] || 30) * 1000 + 30000) : 180000);
     console.log(clean(out));
   } catch (e) {
     if (!(e instanceof NotRunning) || !/^(status|stop)$/.test(cmd)) return fail(e.message);

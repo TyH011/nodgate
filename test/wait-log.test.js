@@ -106,15 +106,15 @@ test('wait times out near its limit', async () => {
 });
 
 test('wait: wrong arguments exit 2', async () => {
-  for (const args of [[], ['x', 'abc'], ['x', '-1'], ['x', '121'], ['x', '1e9'], ['x', 'NaN'], ['x', ''], ['x', '0'], ['x', '1.5'], ['']]) {
+  for (const args of [[], ['x', 'abc'], ['x', '-1'], ['x', '601'], ['x', '1e9'], ['x', 'NaN'], ['x', ''], ['x', '0'], ['x', '1.5'], ['']]) {
     const r = await box.nodgate(['wait', ...args], { timeout: 10_000 });
     assert.equal(r.code, 2, `wait ${JSON.stringify(args)} gave exit ${r.code}: ${r.err}`);
   }
 });
 
-test('wait takes 120 seconds', async () => {
+test('wait takes 600 seconds', async () => {
   await visit('/static');
-  await box.ok(['wait', 'first line', '120'], { timeout: 10_000 });
+  await box.ok(['wait', 'first line', '600'], { timeout: 10_000 });
 });
 
 test('a killed wait frees the daemon', async () => {

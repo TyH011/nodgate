@@ -142,6 +142,9 @@ const pages = {
       }
     </script>`,
 
+  '/far': `<title>Far</title><div style="height:4000px"></div>${button('Far')}
+    <script>addEventListener('scroll', () => log({ev:'scroll'}), { once: true })</script>`,
+
   '/upload': `<title>Upload</title><button>Not a file input</button>
     <input type="file" aria-label="Video" style="display:none"
       onchange="log({ev:'change'}); const f = this.files[0]; fetch('/upload', {method:'POST', body:f, headers:{'x-name': encodeURIComponent(f.name)}})">`,
@@ -209,8 +212,17 @@ test('open refuses every scheme but http and https, and stays where it was', asy
   assert.ok((await read()).includes(`${web.url}/plain`));
 });
 
+test('scroll brings an element into view and clicks nothing', async () => {
+  const out = await visit('/far');
+  const r = await box.ok(['scroll', pick(out, 'Far').n]);
+  assert.match(r.out, /^scrolled to \[\d+\] button "Far"/);
+  await web.logged('page scrolled', (l) => l.ev === 'scroll');
+  await read();
+  assert.deepEqual(clicks(), []);
+});
+
 test('wrong arguments exit 2', async () => {
-  for (const args of [['open'], ['click'], ['click', 'abc'], ['type'], ['type', '1'], ['upload'], ['upload', '1']]) {
+  for (const args of [['open'], ['click'], ['click', 'abc'], ['scroll'], ['scroll', 'abc'], ['type'], ['type', '1'], ['upload'], ['upload', '1']]) {
     const r = await box.nodgate(args);
     assert.equal(r.code, 2, `nodgate ${args.join(' ')} gave exit ${r.code}: ${r.err}`);
     assert.match(r.err, /^nodgate: /);

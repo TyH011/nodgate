@@ -406,6 +406,11 @@ const commands = {
     return kept(tab, n, text, `chose ${JSON.stringify(text)} in [${n}] ${label}`);
   },
 
+  async scroll(n) {
+    const label = await onElement(currentTab(), 'reveal', [n]);
+    return `scrolled to [${n}] ${label}`;
+  },
+
   async wait(text, seconds = 30) {
     const tab = currentTab();
     const end = Date.now() + seconds * 1000;

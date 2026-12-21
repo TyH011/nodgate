@@ -22,7 +22,7 @@ nodgate click 12 && nodgate read --new   # only what changed
 - Open the exact page by URL instead of clicking through menus. `open` needs no approval, clicking a link does; `nodgate read --links` shows addresses.
 - `read --buttons` to act, `read --new` after an action, a full `read` once when the text matters.
 - Put several steps in one shell command, and print only the lines you need with `grep`.
-- `nodgate wait` instead of reading in a loop or sleeping.
+- `nodgate wait` instead of reading in a loop or sleeping. Slow steps (YouTube processing, Instagram sharing) need a longer limit: `nodgate wait "shared" 300` (at most 600 s).
 - `nodgate shot` only for what text cannot tell you, such as choosing a cover.
 
 ## Approval
@@ -39,6 +39,7 @@ nodgate click 12 && nodgate read --new   # only what changed
 - If an error says that a click may have worked, read the page before you repeat it.
 - Upload to the `file` element that `nodgate read` lists, not through a "Select files" button.
 - A checkbox covered by its label: click the label.
+- `cannot be clicked, it is outside the window`, e.g. a pop-up's "Got it": `nodgate scroll <n>` on an element near it (such as the caption field) brings it into the window. It clicks nothing and needs no approval.
 - `nodgate type` replaces the text, `nodgate type --add` continues it.
 - Hashtags or mentions with a suggestion list: `type --add` one, `wait` for the suggestion, then `press <n> Enter`.
 - Passwords, codes and CAPTCHAs are the user's: `nodgate stop`, then they run `nodgate login`.

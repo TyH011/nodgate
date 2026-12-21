@@ -111,12 +111,13 @@ On Mac and Windows the window shows as Google Chrome, with Chrome's icon.
 | `nodgate read --buttons` | without the page text; works together with `--new` |
 | `nodgate read --links` | also prints the address of each link |
 | `nodgate click <n>` | clicks element n, after you allow it (see below) |
+| `nodgate scroll <n>` | brings element n into view without clicking or typing, for a pop-up that only shows next to another element |
 | `nodgate type <n> <text>` | replaces the text of field n; `""` clears it |
 | `nodgate type --add <n> <text>` | puts the text at the end of field n and keeps what is there |
 | `nodgate press <n> <key>` | presses `Enter`, `Escape`, `ArrowUp` or `ArrowDown` in field n; `Enter` only after you allow it |
 | `nodgate choose <n> <option>` | picks an option of dropdown n by its text, after you allow it |
 | `nodgate upload <n> <file>` | gives a file to file input n; on any site but the three above only after you allow it |
-| `nodgate wait <text> [seconds]` | waits until a line of `nodgate read` contains the text and prints only the matching lines; 30 seconds, or up to 120 |
+| `nodgate wait <text> [seconds]` | waits until a line of `nodgate read` contains the text and prints only the matching lines; 30 seconds, or up to 600 |
 | `nodgate shot [path]` | saves a PNG of the visible page and prints its path; never overwrites a file |
 | `nodgate log [count]` | the last things nodgate did, newest last; 20, or as many as you say |
 | `nodgate watch <url>` | downloads a public video and makes sheets of its frames, so an agent can look at it |

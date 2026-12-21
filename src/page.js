@@ -337,6 +337,12 @@ export function install() {
     }
   }
 
+  /** Scrolls element n into view, for a page part that only comes into the window with it (a pop-up tied to a field). */
+  async function reveal(n) {
+    await show(get(n));
+    return labelOf(get(n));
+  }
+
   async function point(n) {
     let el = get(n);
     if (isFile(el)) throw new Error(`element ${n} is a file input, use: nodgate upload ${n} <file>`);
@@ -510,6 +516,6 @@ export function install() {
     return info();
   }
 
-  globalThis.nodgate = { read, info, opened, labelAt, point, mark, approval, aim, fieldLabel, focus, typing, toEnd, afterKey, typeDate,
+  globalThis.nodgate = { read, info, opened, labelAt, reveal, point, mark, approval, aim, fieldLabel, focus, typing, toEnd, afterKey, typeDate,
     option, choose, fileInput, valueAt, held, release: () => release() };
 }
